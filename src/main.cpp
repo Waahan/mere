@@ -6,38 +6,10 @@
 #include "lexer.h"
 #include "ast_nodes.h"
 #include "parser.h"
+#include "interpreter.h"
 
 namespace
 {
-    class ASTPrinter : public ast::Visitor
-    {
-        public:
-        std::string print(std::unique_ptr<ast::Expression>& expression)
-        {
-            return std::any_cast<std::string>(expression->accept(*this));
-        }
-
-        std::any visitLiteral(ast::Literal& expression) override
-        {
-            return std::format("Literal: {}", expression.value);
-        }
-
-        std::any visitGrouping(ast::Grouping& expression) override
-        {
-            return std::format("(Grouping: {})", print(expression.expression));
-        }
-
-        std::any visitUnary(ast::Unary& expression) override
-        {
-            return std::format("(Unary: {}, {})", expression.operation, print(expression.right));
-        }
-
-        std::any visitBinary(ast::Binary& expression) override
-        {
-            return std::format("(Binary: {}, {}, {})", expression.operation, print(expression.left), print(expression.right));
-        }
-    };
-
     void evaluateString(std::istream& iterator)
     {
         lexer::Tokenizer iter{iterator};
@@ -45,7 +17,18 @@ namespace
         std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iter);
 
         if(expression.has_value())
-            std::println("{}", ASTPrinter{}.print(expression.value()));
+        {
+            std::any result = Interpreter{[](tokens::Token token, std::string&& message){ std::println("Error: {} at line: {}", message, token.line); }}.evaluate(*expression.value());
+
+            if(tokens::NumberType* number = std::any_cast<tokens::NumberType>(&result))
+                std::println("{}", *number);
+            else if(bool* boolean = std::any_cast<bool>(&result))
+                std::println("{}", *boolean);
+            else if(std::string* str = std::any_cast<std::string>(&result))
+                std::println("{}", *str);
+            else if(!result.has_value())
+                std::println("null");
+        }
         else
             std::println("{}", expression.error().message);
     }

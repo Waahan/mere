@@ -18,22 +18,47 @@ namespace
 
     std::expected<std::unique_ptr<ast::Expression>, parser::Error> primary(lexer::Tokenizer& iterator)
     {
-        if(is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
+        if(iterator.getCurrentToken().has_value())
         {
-            iterator.nextToken();
+            switch(iterator.getCurrentToken().value().type)
+            {
+                case tokens::TokenType::LeftBracket:
+                    {
+                        iterator.nextToken();
 
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iterator);
-            if(!expression.has_value())
-                return expression;
+                        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iterator);
+                        if(!expression.has_value())
+                            return expression;
 
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                return std::unexpected(parser::Error{parser::ErrorType::UnclosedBracket, iterator.getCurrentToken(), "Expected an ')' closing the expression"});
-            iterator.nextToken();
+                        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                            return std::unexpected(parser::Error{parser::ErrorType::UnclosedBracket, iterator.getCurrentToken(), "Expected an ')' closing the expression"});
+                        iterator.nextToken();
 
-            return std::make_unique<ast::Grouping>(std::move(expression.value()));
+                        return std::make_unique<ast::Grouping>(std::move(expression.value()));
+                    }
+
+                case tokens::TokenType::True:
+                    iterator.nextToken();
+                    return std::make_unique<ast::Literal>(true);
+
+                case tokens::TokenType::False:
+                    iterator.nextToken();
+                    return std::make_unique<ast::Literal>(false);
+
+                case tokens::TokenType::Null:
+                    iterator.nextToken();
+                    return std::make_unique<ast::Literal>(std::any{});
+
+                case tokens::TokenType::Number:
+                    return std::make_unique<ast::Literal>(std::get<tokens::NumberType>(iterator.consumeToken().value().data));
+
+                case tokens::TokenType::String:
+                    return std::make_unique<ast::Literal>(std::get<std::string>(iterator.consumeToken().value().data));
+
+                default:
+                    break;
+            }
         }
-        else if(is(iterator.getCurrentToken(), {tokens::TokenType::True, tokens::TokenType::False, tokens::TokenType::Null, tokens::TokenType::Number, tokens::TokenType::String}))
-            return std::make_unique<ast::Literal>(iterator.consumeToken().value());
 
         return std::unexpected(parser::Error{parser::ErrorType::BadToken, iterator.consumeToken(), "Token was unable to be parsed"});
     }

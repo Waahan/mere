@@ -32,7 +32,7 @@ namespace ast
     struct Literal : public Expression
     {
         public:
-        Literal(tokens::Token setValue) : value{setValue} {}
+        Literal(std::any&& setValue) : value{std::move(setValue)} {}
 
         Literal(const Literal& copyFrom) = delete;
         Literal& operator=(const Literal& copyFrom) = delete;
@@ -44,7 +44,7 @@ namespace ast
 
         std::any accept(Visitor& visitor) override { return visitor.visitLiteral(*this); }
 
-        tokens::Token value;
+        std::any value;
     };
 
     struct Grouping : public Expression
