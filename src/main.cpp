@@ -1,30 +1,53 @@
-#include "lexer.h"
-
 #include <iostream>
 #include <print>
 #include <fstream>
 #include <sstream>
 
+#include "lexer.h"
+#include "ast_nodes.h"
+#include "parser.h"
+
 namespace
 {
+    class ASTPrinter : public ast::Visitor
+    {
+        public:
+        std::string print(std::unique_ptr<ast::Expression>& expression)
+        {
+            return std::any_cast<std::string>(expression->accept(*this));
+        }
+
+        std::any visitLiteral(ast::Literal& expression) override
+        {
+            return std::format("Literal: {}", expression.value);
+        }
+
+        std::any visitGrouping(ast::Grouping& expression) override
+        {
+            return std::format("(Grouping: {})", print(expression.expression));
+        }
+
+        std::any visitUnary(ast::Unary& expression) override
+        {
+            return std::format("(Unary: {}, {})", expression.operation, print(expression.right));
+        }
+
+        std::any visitBinary(ast::Binary& expression) override
+        {
+            return std::format("(Binary: {}, {}, {})", expression.operation, print(expression.left), print(expression.right));
+        }
+    };
+
     void evaluateString(std::istream& iterator)
     {
         lexer::Tokenizer iter{iterator};
 
-        while(true)
-        {
-            if(iter.getCurrentToken().has_value())
-            {
-                std::println("{}", iter.getCurrentToken().value());
+        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iter);
 
-                if(iter.getCurrentToken().value().type == tokens::TokenType::EndOfFile)
-                    break;
-            }
-            else
-                std::println("{}", iter.getCurrentToken().error().message);
-
-            iter.nextToken();
-        }
+        if(expression.has_value())
+            std::println("{}", ASTPrinter{}.print(expression.value()));
+        else
+            std::println("{}", expression.error().message);
     }
 
     void runFile(const char* fileName)
