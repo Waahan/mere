@@ -16,9 +16,9 @@ namespace
         return false;
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> express(lexer::Tokenizer& iterator);
+    std::unique_ptr<ast::Expression> express(lexer::Tokenizer& iterator);
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> primary(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> primary(lexer::Tokenizer& iterator)
     {
         if(iterator.getCurrentToken().has_value())
         {
@@ -28,15 +28,13 @@ namespace
                     {
                         iterator.nextToken();
 
-                        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
-                        if(!expression.has_value())
-                            return expression;
+                        std::unique_ptr<ast::Expression> expression = express(iterator);
 
                         if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                            return std::unexpected(parser::Error{parser::ErrorType::UnclosedBracket, iterator.getCurrentToken(), "Expected an ')' closing the expression"});
+                            throw parser::Error{parser::ErrorType::UnclosedBracket, iterator.getCurrentToken(), "Expected an ')' closing the expression"};
                         iterator.nextToken();
 
-                        return std::make_unique<ast::Grouping>(std::move(expression.value()));
+                        return std::make_unique<ast::Grouping>(std::move(expression));
                     }
 
                 case tokens::TokenType::True:
@@ -62,130 +60,108 @@ namespace
             }
         }
 
-        return std::unexpected(parser::Error{parser::ErrorType::BadToken, iterator.consumeToken(), "Token was unable to be parsed"});
+        throw parser::Error{parser::ErrorType::BadToken, iterator.consumeToken(), "Token was unable to be parsed"};
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> unary(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> unary(lexer::Tokenizer& iterator)
     {
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Bang, tokens::TokenType::Minus}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> rightExpression = unary(iterator);
-            if(!rightExpression.has_value())
-                return rightExpression;
+            std::unique_ptr<ast::Expression> rightExpression = unary(iterator);
 
-            return std::make_unique<ast::Unary>(operation, std::move(rightExpression.value()));
+            return std::make_unique<ast::Unary>(operation, std::move(rightExpression));
         }
 
         return primary(iterator);
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> factor(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> factor(lexer::Tokenizer& iterator)
     {
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = unary(iterator);
-        if(!expression.has_value())
-            return expression;
+        std::unique_ptr<ast::Expression> expression = unary(iterator);
 
         while(is(iterator.getCurrentToken(), {tokens::TokenType::Star, tokens::TokenType::Slash}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> rightExpression = unary(iterator);
-            if(!rightExpression.has_value())
-                return rightExpression;
+            std::unique_ptr<ast::Expression> rightExpression = unary(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression.value()), operation, std::move(rightExpression.value()));
+            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
         }
 
         return expression;
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> term(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> term(lexer::Tokenizer& iterator)
     {
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = factor(iterator);
-        if(!expression.has_value())
-            return expression;
+        std::unique_ptr<ast::Expression> expression = factor(iterator);
         
         while(is(iterator.getCurrentToken(), {tokens::TokenType::Plus, tokens::TokenType::Minus}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> rightExpression = factor(iterator);
-            if(!rightExpression.has_value())
-                return rightExpression;
+            std::unique_ptr<ast::Expression> rightExpression = factor(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression.value()), operation, std::move(rightExpression.value()));
+            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
         }
 
         return expression;
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> comparison(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> comparison(lexer::Tokenizer& iterator)
     {
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = term(iterator);
-        if(!expression.has_value())
-            return expression;
+        std::unique_ptr<ast::Expression> expression = term(iterator);
 
         while(is(iterator.getCurrentToken(), {tokens::TokenType::Greater, tokens::TokenType::Less, tokens::TokenType::GreaterEqual, tokens::TokenType::LessEqual}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> rightExpression = term(iterator);
-            if(!rightExpression.has_value())
-                return rightExpression;
+            std::unique_ptr<ast::Expression> rightExpression = term(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression.value()), operation, std::move(rightExpression.value()));
+            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
         }
 
         return expression;
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> equality(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> equality(lexer::Tokenizer& iterator)
     {
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = comparison(iterator);
-        if(!expression.has_value())
-            return expression;
+        std::unique_ptr<ast::Expression> expression = comparison(iterator);
 
         while(is(iterator.getCurrentToken(), {tokens::TokenType::BangEqual, tokens::TokenType::EqualEqual}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> rightExpression = comparison(iterator);
-            if(!rightExpression.has_value())
-                return rightExpression;
+            std::unique_ptr<ast::Expression> rightExpression = comparison(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression.value()), operation, std::move(rightExpression.value()));
+            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
         }
 
         return expression;
     }
 
-    std::expected<std::unique_ptr<ast::Expression>, parser::Error> express(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> express(lexer::Tokenizer& iterator)
     {
         return equality(iterator);
     }
 
-    std::expected<std::unique_ptr<ast::Statement>, parser::Error> statement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
     {
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Print}))
         {
             iterator.nextToken();
-            std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
-            if(!expression.has_value())
-                return std::unexpected(expression.error());
+            std::unique_ptr<ast::Expression> expression = express(iterator);
 
             if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-                return std::unexpected(parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"});
+                throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
             iterator.nextToken();
 
-            return std::make_unique<ast::PrintStatement>(std::move(expression.value()));
+            return std::make_unique<ast::PrintStatement>(std::move(expression));
         }
 
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
-        if(!expression.has_value())
-            return std::unexpected(expression.error());
+        std::unique_ptr<ast::Expression> expression = express(iterator);
 
         if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-            return std::unexpected(parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"});
+            throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
         iterator.nextToken();
 
-        return std::make_unique<ast::ExpressionStatement>(std::move(expression.value()));
+        return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
 } //namespace
 
@@ -195,11 +171,14 @@ std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parse
 
     while(!is(iterator.getCurrentToken(), {tokens::TokenType::EndOfFile}))
     {
-        std::expected<std::unique_ptr<ast::Statement>, parser::Error> result = statement(iterator);
-        if(result.has_value())
-            statements.push_back(std::move(result.value()));
-        else
-            return std::unexpected(result.error());
+        try
+        {
+            statements.push_back(statement(iterator));
+        }
+        catch(parser::Error e)
+        {
+            return std::unexpected(e);
+        }
     }
 
     return statements;

@@ -172,11 +172,8 @@ std::any Interpreter::visitPrintStatement(ast::PrintStatement& statement)
 
 bool Interpreter::assertNumberOperands(tokens::Token operation, std::any left, std::any right)
 {
-    if(std::any_cast<tokens::NumberType>(&left))
-    {
-        if(std::any_cast<tokens::NumberType>(&right))
-            return true;
-    }
+    if(std::any_cast<tokens::NumberType>(&left) && std::any_cast<tokens::NumberType>(&right))
+        return true;
 
     errorReporter(operation, "Operands must be numbers");
 
