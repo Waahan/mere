@@ -14,20 +14,12 @@ namespace
     {
         lexer::Tokenizer iter{iterator};
 
-        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iter);
+        std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> expression = parser::parse(iter);
 
         if(expression.has_value())
         {
-            std::any result = Interpreter{[](tokens::Token token, std::string&& message){ std::println("Error: {} at line: {}", message, token.line); }}.evaluate(*expression.value());
-
-            if(tokens::NumberType* number = std::any_cast<tokens::NumberType>(&result))
-                std::println("{}", *number);
-            else if(bool* boolean = std::any_cast<bool>(&result))
-                std::println("{}", *boolean);
-            else if(std::string* str = std::any_cast<std::string>(&result))
-                std::println("{}", *str);
-            else if(!result.has_value())
-                std::println("null");
+            std::vector<std::unique_ptr<ast::Statement>>& statements = expression.value();
+            Interpreter{[](tokens::Token token, std::string&& message){ std::println("Error: {} at line: {}", message, token.line); }}.interpret(statements);
         }
         else
             std::println("{}", expression.error().message);

@@ -16,6 +16,8 @@ namespace
         return false;
     }
 
+    std::expected<std::unique_ptr<ast::Expression>, parser::Error> express(lexer::Tokenizer& iterator);
+
     std::expected<std::unique_ptr<ast::Expression>, parser::Error> primary(lexer::Tokenizer& iterator)
     {
         if(iterator.getCurrentToken().has_value())
@@ -26,7 +28,7 @@ namespace
                     {
                         iterator.nextToken();
 
-                        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = parser::parse(iterator);
+                        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
                         if(!expression.has_value())
                             return expression;
 
@@ -153,9 +155,52 @@ namespace
 
         return expression;
     }
+
+    std::expected<std::unique_ptr<ast::Expression>, parser::Error> express(lexer::Tokenizer& iterator)
+    {
+        return equality(iterator);
+    }
+
+    std::expected<std::unique_ptr<ast::Statement>, parser::Error> statement(lexer::Tokenizer& iterator)
+    {
+        if(is(iterator.getCurrentToken(), {tokens::TokenType::Print}))
+        {
+            iterator.nextToken();
+            std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
+            if(!expression.has_value())
+                return std::unexpected(expression.error());
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+                return std::unexpected(parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"});
+            iterator.nextToken();
+
+            return std::make_unique<ast::PrintStatement>(std::move(expression.value()));
+        }
+
+        std::expected<std::unique_ptr<ast::Expression>, parser::Error> expression = express(iterator);
+        if(!expression.has_value())
+            return std::unexpected(expression.error());
+
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+            return std::unexpected(parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"});
+        iterator.nextToken();
+
+        return std::make_unique<ast::ExpressionStatement>(std::move(expression.value()));
+    }
 } //namespace
 
-std::expected<std::unique_ptr<ast::Expression>, parser::Error> parser::parse(lexer::Tokenizer& iterator)
+std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parser::parse(lexer::Tokenizer& iterator)
 {
-    return equality(iterator);
+    std::vector<std::unique_ptr<ast::Statement>> statements{};
+
+    while(!is(iterator.getCurrentToken(), {tokens::TokenType::EndOfFile}))
+    {
+        std::expected<std::unique_ptr<ast::Statement>, parser::Error> result = statement(iterator);
+        if(result.has_value())
+            statements.push_back(std::move(result.value()));
+        else
+            return std::unexpected(result.error());
+    }
+
+    return statements;
 }

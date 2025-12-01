@@ -23,6 +23,11 @@ class Interpreter : public ast::Visitor
     std::any visitUnary(ast::Unary& expression) override;
     std::any visitBinary(ast::Binary& expression) override;
 
+    void interpret(std::vector<std::unique_ptr<ast::Statement>>& statements);
+    void execute(ast::Statement& statement);
+    std::any visitExpressionStatement(ast::ExpressionStatement& statement) override;
+    std::any visitPrintStatement(ast::PrintStatement& statement) override;
+
     private:
     bool assertNumberOperands(tokens::Token operation, std::any left, std::any right);
 

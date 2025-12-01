@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "ast_nodes.h"
 #include "lexer.h"
 
@@ -8,7 +10,8 @@ namespace parser
     enum class ErrorType : unsigned char
     {
         BadToken,
-        UnclosedBracket
+        UnclosedBracket,
+        MissingSemicolon
     };
 
     struct Error
@@ -18,5 +21,5 @@ namespace parser
         std::string message;
     };
 
-    std::expected<std::unique_ptr<ast::Expression>, Error> parse(lexer::Tokenizer& iterator);
+    std::expected<std::vector<std::unique_ptr<ast::Statement>>, Error> parse(lexer::Tokenizer& iterator);
 } //parser

@@ -11,6 +11,8 @@ namespace ast
     class Grouping;
     class Unary;
     class Binary;
+    class ExpressionStatement;
+    class PrintStatement;
 
     class Visitor
     {
@@ -19,13 +21,28 @@ namespace ast
         virtual std::any visitGrouping(Grouping&) =0;
         virtual std::any visitUnary(Unary&) =0;
         virtual std::any visitBinary(Binary&) =0;
+
+        virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
+        virtual std::any visitPrintStatement(PrintStatement&) =0;
     };
 
-    struct Expression
+    struct Node
     {
         public:
-        virtual ~Expression() = default;
+        virtual ~Node() = default;
 
+        virtual std::any accept(Visitor& visitor) =0;
+    };
+
+    struct Expression : public Node
+    {
+        public:
+        virtual std::any accept(Visitor& visitor) =0;
+    };
+
+    struct Statement : public Node
+    {
+        public:
         virtual std::any accept(Visitor& visitor) =0;
     };
 
@@ -102,5 +119,41 @@ namespace ast
         std::unique_ptr<Expression> left;
         tokens::Token operation;
         std::unique_ptr<Expression> right;
+    };
+
+    struct ExpressionStatement : public Statement
+    {
+        public:
+        ExpressionStatement(std::unique_ptr<Expression>&& setExpression) : expression{std::move(setExpression)} {}
+
+        ExpressionStatement(const ExpressionStatement& copyFrom) = delete;
+        ExpressionStatement& operator=(const ExpressionStatement& copyFrom) = delete;
+
+        ExpressionStatement(ExpressionStatement&& moveFrom) = default;
+        ExpressionStatement& operator=(ExpressionStatement&& moveFrom) = default;
+
+        ~ExpressionStatement() = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitExpressionStatement(*this); }
+
+        std::unique_ptr<Expression> expression;
+    };
+
+    struct PrintStatement : public Statement
+    {
+        public:
+        PrintStatement(std::unique_ptr<Expression>&& setExpression) : expression{std::move(setExpression)} {}
+
+        PrintStatement(const PrintStatement& copyFrom) = delete;
+        PrintStatement& operator=(const PrintStatement& copyFrom) = delete;
+
+        PrintStatement(PrintStatement&& moveFrom) = default;
+        PrintStatement& operator=(PrintStatement&& moveFrom) = default;
+
+        ~PrintStatement() = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitPrintStatement(*this); }
+
+        std::unique_ptr<Expression> expression;
     };
 } // ast

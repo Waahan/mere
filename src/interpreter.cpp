@@ -1,5 +1,7 @@
 #include "interpreter.h"
 
+#include <print>
+
 namespace
 {
     bool isTruthful(std::any value)
@@ -131,6 +133,39 @@ std::any Interpreter::visitBinary(ast::Binary& expression)
         default:
             break;
     }
+
+    return std::any{};
+}
+
+void Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
+{
+    for(std::unique_ptr<ast::Statement>& statement : statements)
+        execute(*statement);
+}
+
+void Interpreter::execute(ast::Statement& statement)
+{
+    statement.accept(*this);
+}
+
+std::any Interpreter::visitExpressionStatement(ast::ExpressionStatement& statement)
+{
+    evaluate(*statement.expression);
+    return std::any{};
+}
+
+std::any Interpreter::visitPrintStatement(ast::PrintStatement& statement)
+{
+    std::any value = evaluate(*statement.expression);
+
+    if(tokens::NumberType* number = std::any_cast<tokens::NumberType>(&value))
+        std::println("{}", *number);
+    else if(bool* boolean = std::any_cast<bool>(&value))
+        std::println("{}", *boolean);
+    else if(std::string* str = std::any_cast<std::string>(&value))
+        std::println("{}", *str);
+    else if(!value.has_value())
+        std::println("null");
 
     return std::any{};
 }
