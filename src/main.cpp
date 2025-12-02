@@ -12,6 +12,7 @@ namespace
 {
     void evaluateString(std::istream& iterator)
     {
+        static interpret::Interpreter interpreter{[](tokens::Token token, std::string&& message){ std::println("Error: {} at line: {}", message, token.line); }};
         lexer::Tokenizer iter{iterator};
 
         std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> expression = parser::parse(iter);
@@ -19,7 +20,7 @@ namespace
         if(expression.has_value())
         {
             std::vector<std::unique_ptr<ast::Statement>>& statements = expression.value();
-            Interpreter{[](tokens::Token token, std::string&& message){ std::println("Error: {} at line: {}", message, token.line); }}.interpret(statements);
+            interpreter.interpret(statements);
         }
         else
             std::println("{}", expression.error().message);

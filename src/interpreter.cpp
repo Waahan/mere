@@ -38,22 +38,22 @@ namespace
     }
 } //namespace
 
-std::any Interpreter::evaluate(ast::Expression& expression)
+std::any interpret::Interpreter::evaluate(ast::Expression& expression)
 {
     return expression.accept(*this);
 }
 
-std::any Interpreter::visitLiteral(ast::Literal& expression)
+std::any interpret::Interpreter::visitLiteral(ast::Literal& expression)
 {
     return expression.value;
 }
 
-std::any Interpreter::visitGrouping(ast::Grouping& expression)
+std::any interpret::Interpreter::visitGrouping(ast::Grouping& expression)
 {
     return evaluate(*expression.expression);
 }
 
-std::any Interpreter::visitUnary(ast::Unary& expression)
+std::any interpret::Interpreter::visitUnary(ast::Unary& expression)
 {
     std::any rightValue = evaluate(*expression.right);
 
@@ -75,7 +75,7 @@ std::any Interpreter::visitUnary(ast::Unary& expression)
     return std::any{};
 }
 
-std::any Interpreter::visitBinary(ast::Binary& expression)
+std::any interpret::Interpreter::visitBinary(ast::Binary& expression)
 {
     std::any leftValue = evaluate(*expression.left);
     std::any rightValue = evaluate(*expression.right);
@@ -137,24 +137,38 @@ std::any Interpreter::visitBinary(ast::Binary& expression)
     return std::any{};
 }
 
-void Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
+std::any interpret::Interpreter::visitVariableExpression(ast::VariableExpression& expression)
+{
+    if(!variables.contains(std::get<std::string>(expression.name.data)))
+        errorReporter(expression.name, "Varible wasn't declared before use");
+    return variables[std::get<std::string>(expression.name.data)];
+}
+
+std::any interpret::Interpreter::visitAssignment(ast::Assignment& expression)
+{
+    if(!variables.contains(std::get<std::string>(expression.name.data)))
+        errorReporter(expression.name, "Varible wasn't declared before assignment");
+    return variables[std::get<std::string>(expression.name.data)] = evaluate(*expression.value);
+}
+
+void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
 {
     for(std::unique_ptr<ast::Statement>& statement : statements)
         execute(*statement);
 }
 
-void Interpreter::execute(ast::Statement& statement)
+void interpret::Interpreter::execute(ast::Statement& statement)
 {
     statement.accept(*this);
 }
 
-std::any Interpreter::visitExpressionStatement(ast::ExpressionStatement& statement)
+std::any interpret::Interpreter::visitExpressionStatement(ast::ExpressionStatement& statement)
 {
     evaluate(*statement.expression);
     return std::any{};
 }
 
-std::any Interpreter::visitPrintStatement(ast::PrintStatement& statement)
+std::any interpret::Interpreter::visitPrintStatement(ast::PrintStatement& statement)
 {
     std::any value = evaluate(*statement.expression);
 
@@ -170,7 +184,16 @@ std::any Interpreter::visitPrintStatement(ast::PrintStatement& statement)
     return std::any{};
 }
 
-bool Interpreter::assertNumberOperands(tokens::Token operation, std::any left, std::any right)
+std::any interpret::Interpreter::visitVariableDeclaration(ast::VariableDeclaration& statement)
+{
+    if(variables.contains(std::get<std::string>(statement.name.data)))
+        errorReporter(statement.name, "Variable already defined");
+    variables[std::get<std::string>(statement.name.data)] = (statement.initalizer) ? evaluate(*statement.initalizer) : std::any{};
+
+    return std::any{};
+}
+
+bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, std::any left, std::any right)
 {
     if(std::any_cast<tokens::NumberType>(&left) && std::any_cast<tokens::NumberType>(&right))
         return true;

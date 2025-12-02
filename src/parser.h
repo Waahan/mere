@@ -11,7 +11,8 @@ namespace parser
     {
         BadToken,
         UnclosedBracket,
-        MissingSemicolon
+        MissingSemicolon,
+        InvalidAssignment
     };
 
     struct Error

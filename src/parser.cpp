@@ -55,6 +55,9 @@ namespace
                 case tokens::TokenType::String:
                     return std::make_unique<ast::Literal>(std::get<std::string>(iterator.consumeToken().value().data));
 
+                case tokens::TokenType::Identifier:
+                    return std::make_unique<ast::VariableExpression>(iterator.consumeToken().value());
+
                 default:
                     break;
             }
@@ -136,9 +139,27 @@ namespace
         return expression;
     }
 
+    std::unique_ptr<ast::Expression> assignment(lexer::Tokenizer& iterator)
+    {
+        std::unique_ptr<ast::Expression> expression = equality(iterator);
+
+        if(is(iterator.getCurrentToken(), {tokens::TokenType::Equal}))
+        {
+            tokens::Token equalToken = iterator.consumeToken().value();
+            std::unique_ptr<ast::Expression> value = assignment(iterator);
+
+            if(ast::VariableExpression* variableExpression = dynamic_cast<ast::VariableExpression*>(expression.get()))
+                return std::make_unique<ast::Assignment>(variableExpression->name, std::move(value));
+
+            throw parser::Error{parser::ErrorType::InvalidAssignment, equalToken, "Invalid assignment target"};
+        }
+
+        return expression;
+    }
+
     std::unique_ptr<ast::Expression> express(lexer::Tokenizer& iterator)
     {
-        return equality(iterator);
+        return assignment(iterator);
     }
 
     std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
@@ -163,6 +184,33 @@ namespace
 
         return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
+
+    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator)
+    {
+        if(is(iterator.getCurrentToken(), {tokens::TokenType::Let}))
+        {
+            iterator.nextToken();
+
+            tokens::Token name = iterator.consumeToken().value();
+            if(name.type != tokens::TokenType::Identifier)
+                throw parser::Error{parser::ErrorType::BadToken, name, "Expected indentifier after let"};
+
+            std::unique_ptr<ast::Expression> expression{nullptr};
+            if(is(iterator.getCurrentToken(), {tokens::TokenType::Equal}))
+            {
+                iterator.nextToken();
+                expression = express(iterator);
+            }
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+                throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
+            iterator.nextToken();
+
+            return std::make_unique<ast::VariableDeclaration>(name, std::move(expression));
+        }
+
+        return statement(iterator);
+    }
 } //namespace
 
 std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parser::parse(lexer::Tokenizer& iterator)
@@ -173,7 +221,7 @@ std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parse
     {
         try
         {
-            statements.push_back(statement(iterator));
+            statements.push_back(declaration(iterator));
         }
         catch(parser::Error e)
         {
