@@ -117,10 +117,11 @@ std::any interpret::Interpreter::visitBinary(ast::Binary& expression)
                     return *leftNumber + *rightNumber;
             }
             else if(std::string* leftString = std::any_cast<std::string>(&leftValue))
-            {
-                if(std::string* rightString = std::any_cast<std::string>(&rightValue))
-                    return *leftString + *rightString;
-            }
+                return *leftString + anyToString(rightValue);
+
+            if(std::string* rightString = std::any_cast<std::string>(&rightValue))
+                return anyToString(leftValue) + *rightString;
+
             errorHandler.report(interpret::Error{expression.operation, std::format("unsupported + of types: '{}' and '{}'", anyTypeToString(leftValue), anyTypeToString(rightValue))});
             break;
 
