@@ -11,11 +11,12 @@ namespace ast
     class Grouping;
     class Unary;
     class Binary;
-    class VariableExpression;
+    class Variable;
     class Assignment;
+
     class ExpressionStatement;
     class PrintStatement;
-    class VariableDeclaration;
+    class VariableStatement;
 
     class Visitor
     {
@@ -24,12 +25,12 @@ namespace ast
         virtual std::any visitGrouping(Grouping&) =0;
         virtual std::any visitUnary(Unary&) =0;
         virtual std::any visitBinary(Binary&) =0;
-        virtual std::any visitVariableExpression(VariableExpression&) =0;
+        virtual std::any visitVariable(Variable&) =0;
         virtual std::any visitAssignment(Assignment&) =0;
 
         virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
         virtual std::any visitPrintStatement(PrintStatement&) =0;
-        virtual std::any visitVariableDeclaration(VariableDeclaration&) =0;
+        virtual std::any visitVariableStatement(VariableStatement&) =0;
     };
 
     struct Node
@@ -127,20 +128,20 @@ namespace ast
         std::unique_ptr<Expression> right;
     };
 
-    struct VariableExpression : public Expression
+    struct Variable : public Expression
     {
         public:
-        VariableExpression(tokens::Token setName) : name{setName} {}
+        Variable(tokens::Token setName) : name{setName} {}
 
-        VariableExpression(const VariableExpression& copyFrom) = delete;
-        VariableExpression& operator=(const VariableExpression& copyFrom) = delete;
+        Variable(const Variable& copyFrom) = delete;
+        Variable& operator=(const Variable& copyFrom) = delete;
 
-        VariableExpression(VariableExpression&& moveFrom) = default;
-        VariableExpression& operator=(VariableExpression&& moveFrom) = default;
+        Variable(Variable&& moveFrom) = default;
+        Variable& operator=(Variable&& moveFrom) = default;
 
-        ~VariableExpression() override = default;
+        ~Variable() override = default;
 
-        std::any accept(Visitor& visitor) override { return visitor.visitVariableExpression(*this); }
+        std::any accept(Visitor& visitor) override { return visitor.visitVariable(*this); }
 
         tokens::Token name;
     };
@@ -200,20 +201,20 @@ namespace ast
         std::unique_ptr<Expression> expression;
     };
 
-    struct VariableDeclaration : public Statement
+    struct VariableStatement : public Statement
     {
         public:
-        VariableDeclaration(tokens::Token setName, std::unique_ptr<Expression>&& setInitalizer) : name{setName}, initalizer{std::move(setInitalizer)} {}
+        VariableStatement(tokens::Token setName, std::unique_ptr<Expression>&& setInitalizer) : name{setName}, initalizer{std::move(setInitalizer)} {}
 
-        VariableDeclaration(const VariableDeclaration& copyFrom) = delete;
-        VariableDeclaration& operator=(const VariableDeclaration& copyFrom) = delete;
+        VariableStatement(const VariableStatement& copyFrom) = delete;
+        VariableStatement& operator=(const VariableStatement& copyFrom) = delete;
 
-        VariableDeclaration(VariableDeclaration&& moveFrom) = default;
-        VariableDeclaration& operator=(VariableDeclaration&& moveFrom) = default;
+        VariableStatement(VariableStatement&& moveFrom) = default;
+        VariableStatement& operator=(VariableStatement&& moveFrom) = default;
 
-        ~VariableDeclaration() override = default;
+        ~VariableStatement() override = default;
 
-        std::any accept(Visitor& visitor) override { return visitor.visitVariableDeclaration(*this); }
+        std::any accept(Visitor& visitor) override { return visitor.visitVariableStatement(*this); }
 
         tokens::Token name;
         std::unique_ptr<Expression> initalizer;

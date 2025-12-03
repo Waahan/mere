@@ -30,8 +30,11 @@ namespace
 
                         std::unique_ptr<ast::Expression> expression = express(iterator);
 
-                        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                            throw parser::Error{parser::ErrorType::UnclosedBracket, iterator.getCurrentToken(), "Expected an ')' closing the expression"};
+                        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}) && iterator.getCurrentToken().has_value())
+                            throw parser::Error{iterator.getCurrentToken().value(), "expected an ')' closing the expression"};
+                        else if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                            throw iterator.getCurrentToken().error();
+
                         iterator.nextToken();
 
                         return std::make_unique<ast::Grouping>(std::move(expression));
@@ -56,14 +59,16 @@ namespace
                     return std::make_unique<ast::Literal>(std::get<std::string>(iterator.consumeToken().value().data));
 
                 case tokens::TokenType::Identifier:
-                    return std::make_unique<ast::VariableExpression>(iterator.consumeToken().value());
+                    return std::make_unique<ast::Variable>(iterator.consumeToken().value());
 
                 default:
                     break;
             }
+
+            throw parser::Error{iterator.consumeToken().value(), "unexpected token"};
         }
 
-        throw parser::Error{parser::ErrorType::BadToken, iterator.consumeToken(), "Token was unable to be parsed"};
+        throw iterator.consumeToken().error();
     }
 
     std::unique_ptr<ast::Expression> unary(lexer::Tokenizer& iterator)
@@ -73,7 +78,7 @@ namespace
             tokens::Token operation = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> rightExpression = unary(iterator);
 
-            return std::make_unique<ast::Unary>(operation, std::move(rightExpression));
+            return std::make_unique<ast::Unary>(std::move(operation), std::move(rightExpression));
         }
 
         return primary(iterator);
@@ -88,7 +93,7 @@ namespace
             tokens::Token operation = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> rightExpression = unary(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Binary>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -103,7 +108,7 @@ namespace
             tokens::Token operation = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> rightExpression = factor(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Binary>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -118,7 +123,7 @@ namespace
             tokens::Token operation = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> rightExpression = term(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Binary>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -133,7 +138,7 @@ namespace
             tokens::Token operation = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> rightExpression = comparison(iterator);
 
-            expression = std::make_unique<ast::Binary>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Binary>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -148,10 +153,10 @@ namespace
             tokens::Token equalToken = iterator.consumeToken().value();
             std::unique_ptr<ast::Expression> value = assignment(iterator);
 
-            if(ast::VariableExpression* variableExpression = dynamic_cast<ast::VariableExpression*>(expression.get()))
+            if(ast::Variable* variableExpression = dynamic_cast<ast::Variable*>(expression.get()))
                 return std::make_unique<ast::Assignment>(variableExpression->name, std::move(value));
 
-            throw parser::Error{parser::ErrorType::InvalidAssignment, equalToken, "Invalid assignment target"};
+            throw parser::Error{equalToken, "invalid assignment target"};
         }
 
         return expression;
@@ -162,25 +167,29 @@ namespace
         return assignment(iterator);
     }
 
+    void expectSemicolon(lexer::Tokenizer& iterator)
+    {
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}) && iterator.getCurrentToken().has_value())
+            throw parser::Error{iterator.consumeToken().value(), "expected semicolon"};
+        else if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+            throw iterator.getCurrentToken().error();
+
+        iterator.nextToken();
+    }
+
     std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
     {
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Print}))
         {
             iterator.nextToken();
             std::unique_ptr<ast::Expression> expression = express(iterator);
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-                throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
-            iterator.nextToken();
+            expectSemicolon(iterator);
 
             return std::make_unique<ast::PrintStatement>(std::move(expression));
         }
 
         std::unique_ptr<ast::Expression> expression = express(iterator);
-
-        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-            throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
-        iterator.nextToken();
+        expectSemicolon(iterator);
 
         return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
@@ -193,7 +202,7 @@ namespace
 
             tokens::Token name = iterator.consumeToken().value();
             if(name.type != tokens::TokenType::Identifier)
-                throw parser::Error{parser::ErrorType::BadToken, name, "Expected indentifier after let"};
+                throw parser::Error{name, "expected indentifier after let"};
 
             std::unique_ptr<ast::Expression> expression{nullptr};
             if(is(iterator.getCurrentToken(), {tokens::TokenType::Equal}))
@@ -201,21 +210,25 @@ namespace
                 iterator.nextToken();
                 expression = express(iterator);
             }
+            expectSemicolon(iterator);
 
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-                throw parser::Error{parser::ErrorType::MissingSemicolon, iterator.consumeToken(), "Expected semicolon"};
-            iterator.nextToken();
-
-            return std::make_unique<ast::VariableDeclaration>(name, std::move(expression));
+            return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
         }
 
         return statement(iterator);
     }
+
+    void synchronize(lexer::Tokenizer& iterator)
+    {
+        while(!is(iterator.getCurrentToken(), {tokens::TokenType::Class, tokens::TokenType::Func, tokens::TokenType::Return, tokens::TokenType::If, tokens::TokenType::Else, tokens::TokenType::For, tokens::TokenType::While, tokens::TokenType::Let, tokens::TokenType::EndOfFile}))
+            iterator.nextToken();
+    }
 } //namespace
 
-std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parser::parse(lexer::Tokenizer& iterator)
+std::vector<std::unique_ptr<ast::Statement>> parser::parse(lexer::Tokenizer& iterator, parser::ErrorHandler& errorHandler)
 {
     std::vector<std::unique_ptr<ast::Statement>> statements{};
+    bool hadError = false;
 
     while(!is(iterator.getCurrentToken(), {tokens::TokenType::EndOfFile}))
     {
@@ -225,9 +238,20 @@ std::expected<std::vector<std::unique_ptr<ast::Statement>>, parser::Error> parse
         }
         catch(parser::Error e)
         {
-            return std::unexpected(e);
+            errorHandler.report(e);
+            synchronize(iterator);
+            hadError = true;
+        }
+        catch(lexer::Error e)
+        {
+            errorHandler.report(e);
+            synchronize(iterator);
+            hadError = true;
         }
     }
+
+    if(hadError)
+        statements.clear();
 
     return statements;
 }

@@ -7,18 +7,9 @@
 
 namespace lexer
 {
-    enum class ErrorType : unsigned char
-    {
-        UnrecognisedCharacter,
-        UnterminatedString,
-        MalformedNumber,
-        NumberOverflow
-    };
-
     struct Error
     {
         tokens::LineType line;
-        ErrorType type;
         std::string message;
     };
 

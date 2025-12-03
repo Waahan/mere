@@ -4,37 +4,65 @@
 
 namespace
 {
-    bool isTruthful(std::any value)
+    bool isTruthful(const std::any& value)
     {
         if(!value.has_value())
             return false;
-        else if(bool* boolean = std::any_cast<bool>(&value))
+        else if(const bool* boolean = std::any_cast<bool>(&value))
             return *boolean;
 
         return true;
     }
 
-    bool equivalent(std::any left, std::any right)
+    bool equivalent(const std::any& left, const std::any& right)
     {
         if(!left.has_value() && !right.has_value())
             return true;
-        else if(bool* leftValue = std::any_cast<bool>(&left))
+        else if(const bool* leftValue = std::any_cast<bool>(&left))
         {
-            if(bool* rightValue = std::any_cast<bool>(&right))
+            if(const bool* rightValue = std::any_cast<bool>(&right))
                 return *leftValue == *rightValue;
         }
-        else if(tokens::NumberType* leftValue = std::any_cast<tokens::NumberType>(&left))
+        else if(const tokens::NumberType* leftValue = std::any_cast<tokens::NumberType>(&left))
         {
-            if(tokens::NumberType* rightValue = std::any_cast<tokens::NumberType>(&right))
+            if(const tokens::NumberType* rightValue = std::any_cast<tokens::NumberType>(&right))
                 return *leftValue == *rightValue;
         }
-        else if(std::string* leftValue = std::any_cast<std::string>(&left))
+        else if(const std::string* leftValue = std::any_cast<std::string>(&left))
         {
-            if(std::string* rightValue = std::any_cast<std::string>(&right))
+            if(const std::string* rightValue = std::any_cast<std::string>(&right))
                 return *leftValue == *rightValue;
         }
 
         return false;
+    }
+
+    std::string anyTypeToString(const std::any& value)
+    {
+        if(!value.has_value())
+            return "null";
+        else if(std::any_cast<bool>(&value))
+            return "bool";
+        else if(std::any_cast<tokens::NumberType>(&value))
+            return "float";
+        else if(std::any_cast<std::string>(&value))
+            return "string";
+
+        return "Unknown type";
+    }
+
+    std::string anyToString(const std::any& value)
+    {
+        if(!value.has_value())
+            return "null";
+        else if(const bool* boolean = std::any_cast<bool>(&value))
+            return (*boolean) ? "true" : "false";
+        else if(const tokens::NumberType* number = std::any_cast<tokens::NumberType>(&value))
+            return std::format("{}", *number);
+        else if(const std::string* str = std::any_cast<std::string>(&value))
+            return *str;
+
+        return "Unknown type";
     }
 } //namespace
 
@@ -65,7 +93,7 @@ std::any interpret::Interpreter::visitUnary(ast::Unary& expression)
             if(tokens::NumberType* rightNumber = std::any_cast<tokens::NumberType>(&rightValue))
                 return -*rightNumber;
             else
-                errorReporter(expression.operation, "Couldn't negate operand");
+                errorHandler.report(interpret::Error{expression.operation, std::format("unsupported negate of type '{}'", anyTypeToString(rightValue))});
             break;
 
         default:
@@ -93,7 +121,7 @@ std::any interpret::Interpreter::visitBinary(ast::Binary& expression)
                 if(std::string* rightString = std::any_cast<std::string>(&rightValue))
                     return *leftString + *rightString;
             }
-            errorReporter(expression.operation, "Couldn't add operands");
+            errorHandler.report(interpret::Error{expression.operation, std::format("unsupported + of types: '{}' and '{}'", anyTypeToString(leftValue), anyTypeToString(rightValue))});
             break;
 
         case tokens::TokenType::Minus:
@@ -137,18 +165,24 @@ std::any interpret::Interpreter::visitBinary(ast::Binary& expression)
     return std::any{};
 }
 
-std::any interpret::Interpreter::visitVariableExpression(ast::VariableExpression& expression)
+std::any interpret::Interpreter::visitVariable(ast::Variable& expression)
 {
-    if(!variables.contains(std::get<std::string>(expression.name.data)))
-        errorReporter(expression.name, "Varible wasn't declared before use");
-    return variables[std::get<std::string>(expression.name.data)];
+    std::string variableName = std::get<std::string>(expression.name.data);
+
+    if(!symbols.contains(variableName))
+        errorHandler.report(interpret::Error{expression.name, std::format("variable '{}' wasn't declared before use", variableName)});
+
+    return symbols[variableName];
 }
 
 std::any interpret::Interpreter::visitAssignment(ast::Assignment& expression)
 {
-    if(!variables.contains(std::get<std::string>(expression.name.data)))
-        errorReporter(expression.name, "Varible wasn't declared before assignment");
-    return variables[std::get<std::string>(expression.name.data)] = evaluate(*expression.value);
+    std::string variableName = std::get<std::string>(expression.name.data);
+
+    if(!symbols.contains(variableName))
+        errorHandler.report(interpret::Error{expression.name, std::format("variable '{}' wasn't declared before assignment", variableName)});
+
+    return symbols[variableName] = evaluate(*expression.value);
 }
 
 void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
@@ -172,33 +206,28 @@ std::any interpret::Interpreter::visitPrintStatement(ast::PrintStatement& statem
 {
     std::any value = evaluate(*statement.expression);
 
-    if(tokens::NumberType* number = std::any_cast<tokens::NumberType>(&value))
-        std::println("{}", *number);
-    else if(bool* boolean = std::any_cast<bool>(&value))
-        std::println("{}", *boolean);
-    else if(std::string* str = std::any_cast<std::string>(&value))
-        std::println("{}", *str);
-    else if(!value.has_value())
-        std::println("null");
+    std::println("{}", anyToString(value));
 
     return std::any{};
 }
 
-std::any interpret::Interpreter::visitVariableDeclaration(ast::VariableDeclaration& statement)
+std::any interpret::Interpreter::visitVariableStatement(ast::VariableStatement& statement)
 {
-    if(variables.contains(std::get<std::string>(statement.name.data)))
-        errorReporter(statement.name, "Variable already defined");
-    variables[std::get<std::string>(statement.name.data)] = (statement.initalizer) ? evaluate(*statement.initalizer) : std::any{};
+    std::string variableName = std::get<std::string>(statement.name.data);
+
+    if(symbols.contains(variableName))
+        errorHandler.report(interpret::Error{statement.name, std::format("variable '{}' already defined", variableName)});
+    symbols[variableName] = (statement.initalizer) ? evaluate(*statement.initalizer) : std::any{};
 
     return std::any{};
 }
 
-bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, std::any left, std::any right)
+bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right)
 {
     if(std::any_cast<tokens::NumberType>(&left) && std::any_cast<tokens::NumberType>(&right))
         return true;
 
-    errorReporter(operation, "Operands must be numbers");
+    errorHandler.report(interpret::Error{operation, std::format("unsupported operand types for {}: '{}' and '{}'", operation.type, anyTypeToString(left), anyTypeToString(right))});
 
     return false;
 }

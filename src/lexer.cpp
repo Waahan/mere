@@ -54,11 +54,11 @@ namespace {
         }
         catch(const std::invalid_argument& e)
         {
-            return std::unexpected(lexer::Error{line, lexer::ErrorType::MalformedNumber, std::format("Number: {} couldn't be converted to string", numberString)});
+            return std::unexpected(lexer::Error{line, std::format("Number: {} couldn't be converted to string", numberString)});
         }
         catch(const std::out_of_range& e)
         {
-            return std::unexpected(lexer::Error{line, lexer::ErrorType::NumberOverflow, std::format("Number: {} was out of the range values", numberString)});
+            return std::unexpected(lexer::Error{line, std::format("Number: {} was out of the range values", numberString)});
         }
     }
 
@@ -72,7 +72,7 @@ namespace {
         }
 
         if(stream.eof())
-            return std::unexpected(lexer::Error{line, lexer::ErrorType::UnterminatedString, "String missing closing \" character"});
+            return std::unexpected(lexer::Error{line, "String missing closing \" character"});
 
         stream.ignore(); // Get rid of "
 
@@ -152,7 +152,7 @@ void lexer::Tokenizer::nextToken()
                 }
                 else
                 {
-                    currentToken = std::unexpected(lexer::Error{line, lexer::ErrorType::UnrecognisedCharacter, std::format("Unrecognised character: {}", currentCharacter)});
+                    currentToken = std::unexpected(lexer::Error{line, std::format("Unrecognised character: {}", currentCharacter)});
                     return;
                 }
         }

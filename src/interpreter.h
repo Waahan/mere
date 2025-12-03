@@ -7,10 +7,24 @@
 
 namespace interpret
 {
+    struct Error
+    {
+        tokens::Token token;
+        std::string message;
+    };
+
+    class ErrorHandler
+    {
+        public:
+        virtual ~ErrorHandler() = default;
+
+        virtual void report(const Error& error) =0;
+    };
+
     class Interpreter : public ast::Visitor
     {
         public:
-        Interpreter(std::function<void(tokens::Token, std::string)> setErrorReporter) : errorReporter{setErrorReporter} {}
+        Interpreter(ErrorHandler& setErrorHandler) : errorHandler{setErrorHandler} {}
 
         Interpreter(const Interpreter& copyFrom) = default;
         Interpreter& operator=(const Interpreter& copyFrom) = default;
@@ -25,19 +39,19 @@ namespace interpret
         std::any visitGrouping(ast::Grouping& expression) override;
         std::any visitUnary(ast::Unary& expression) override;
         std::any visitBinary(ast::Binary& expression) override;
-        std::any visitVariableExpression(ast::VariableExpression& expression) override;
+        std::any visitVariable(ast::Variable& expression) override;
         std::any visitAssignment(ast::Assignment& expression) override;
 
         void interpret(std::vector<std::unique_ptr<ast::Statement>>& statements);
         void execute(ast::Statement& statement);
         std::any visitExpressionStatement(ast::ExpressionStatement& statement) override;
         std::any visitPrintStatement(ast::PrintStatement& statement) override;
-        std::any visitVariableDeclaration(ast::VariableDeclaration& statement) override;
+        std::any visitVariableStatement(ast::VariableStatement& statement) override;
 
         private:
-        bool assertNumberOperands(tokens::Token operation, std::any left, std::any right);
+        bool assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right);
 
-        std::function<void(tokens::Token, std::string&&)> errorReporter;
-        std::unordered_map<std::string, std::any> variables;
+        ErrorHandler& errorHandler;
+        std::unordered_map<std::string, std::any> symbols;
     };
 } //interpret

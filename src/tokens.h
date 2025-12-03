@@ -171,3 +171,10 @@ struct std::formatter<tokens::Token> : std::formatter<std::string> {
         return formatter<string>::format(std::format("Token(type: {}, line: {}, data: {})", tokens::toString(token.type), token.line, data), context);
     }
 };
+
+template<>
+struct std::formatter<tokens::TokenType> : std::formatter<std::string> {
+    auto format(tokens::TokenType type, format_context& context) const {
+        return formatter<string>::format(tokens::toString(type), context);
+    }
+};
