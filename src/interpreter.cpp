@@ -214,6 +214,24 @@ std::any interpret::Interpreter::visitAssignment(ast::Assignment& expression)
     return symbols->assign(expression.name, evaluate(*expression.value)).or_else([&](interpret::Error error) { errorHandler.report(error); return std::expected<std::any, interpret::Error>(std::any{}); }).value();
 }
 
+std::any interpret::Interpreter::visitLogical(ast::Logical& expression)
+{
+    std::any leftValue = evaluate(*expression.left);
+
+    if(expression.operation.type == tokens::TokenType::Or)
+    {
+        if(isTruthful(leftValue))
+            return leftValue;
+    }
+    else
+    {
+        if(!isTruthful(leftValue))
+            return leftValue;
+    }
+
+    return evaluate(*expression.right);
+}
+
 void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
 {
     for(std::unique_ptr<ast::Statement>& statement : statements)
@@ -253,6 +271,23 @@ std::any interpret::Interpreter::visitVariableStatement(ast::VariableStatement& 
 std::any interpret::Interpreter::visitBlockStatement(ast::BlockStatement& statement)
 {
     executeBlock(statement.statements);
+
+    return std::any{};
+}
+
+std::any interpret::Interpreter::visitIfStatement(ast::IfStatement& statement)
+{
+    for(auto& [condition, thenBranch] : statement.ifStatements)
+    {
+        if(isTruthful(evaluate(*condition)))
+        {
+            execute(*thenBranch);
+            return std::any{};
+        }
+    }
+
+    if(statement.elseBranch)
+        execute(*statement.elseBranch);
 
     return std::any{};
 }

@@ -69,6 +69,7 @@ namespace interpret
         std::any visitBinary(ast::Binary& expression) override;
         std::any visitVariable(ast::Variable& expression) override;
         std::any visitAssignment(ast::Assignment& expression) override;
+        std::any visitLogical(ast::Logical& expression) override;
 
         void interpret(std::vector<std::unique_ptr<ast::Statement>>& statements);
         void execute(ast::Statement& statement);
@@ -76,6 +77,7 @@ namespace interpret
         std::any visitPrintStatement(ast::PrintStatement& statement) override;
         std::any visitVariableStatement(ast::VariableStatement& statement) override;
         std::any visitBlockStatement(ast::BlockStatement& statement) override;
+        std::any visitIfStatement(ast::IfStatement& statement) override;
 
         private:
         bool assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right);

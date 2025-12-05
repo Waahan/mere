@@ -14,11 +14,13 @@ namespace ast
     class Binary;
     class Variable;
     class Assignment;
+    class Logical;
 
     class ExpressionStatement;
     class PrintStatement;
     class VariableStatement;
     class BlockStatement;
+    class IfStatement;
 
     class Visitor
     {
@@ -29,11 +31,13 @@ namespace ast
         virtual std::any visitBinary(Binary&) =0;
         virtual std::any visitVariable(Variable&) =0;
         virtual std::any visitAssignment(Assignment&) =0;
+        virtual std::any visitLogical(Logical&) =0;
 
         virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
         virtual std::any visitPrintStatement(PrintStatement&) =0;
         virtual std::any visitVariableStatement(VariableStatement&) =0;
         virtual std::any visitBlockStatement(BlockStatement&) =0;
+        virtual std::any visitIfStatement(IfStatement&) =0;
     };
 
     struct Node
@@ -168,6 +172,26 @@ namespace ast
         std::unique_ptr<Expression> value;
     };
 
+    struct Logical : public Expression
+    {
+        public:
+        Logical(std::unique_ptr<Expression>&& setLeft, tokens::Token setOperation, std::unique_ptr<Expression>&& setRight) : left{std::move(setLeft)}, operation{setOperation}, right{std::move(setRight)} {}
+
+        Logical(const Logical& copyFrom) = delete;
+        Logical& operator=(const Logical& copyFrom) = delete;
+
+        Logical(Logical&& moveFrom) = default;
+        Logical& operator=(Logical&& moveFrom) = default;
+
+        ~Logical() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitLogical(*this); }
+
+        std::unique_ptr<Expression> left;
+        tokens::Token operation;
+        std::unique_ptr<Expression> right;
+    };
+
     struct ExpressionStatement : public Statement
     {
         public:
@@ -234,10 +258,29 @@ namespace ast
         BlockStatement(BlockStatement&& moveFrom) = default;
         BlockStatement& operator=(BlockStatement&& moveFrom) = default;
 
-        ~BlockStatement() = default;
+        ~BlockStatement() override = default;
 
         std::any accept(Visitor& visitor) override { return visitor.visitBlockStatement(*this); }
 
         std::vector<std::unique_ptr<Statement>> statements;
+    };
+
+    struct IfStatement : public Statement
+    {
+        public:
+        IfStatement(std::vector<std::pair<std::unique_ptr<Expression>, std::unique_ptr<Statement>>>&& setIfStatements, std::unique_ptr<Statement>&& setElseBranch) : ifStatements{std::move(setIfStatements)}, elseBranch{std::move(setElseBranch)} {}
+
+        IfStatement(const IfStatement& copyFrom) = delete;
+        IfStatement& operator=(const IfStatement& copyFrom) = delete;
+
+        IfStatement(IfStatement&& moveFrom) = default;
+        IfStatement& operator=(IfStatement&& moveFrom) = default;
+
+        ~IfStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitIfStatement(*this); }
+
+        std::vector<std::pair<std::unique_ptr<Expression>, std::unique_ptr<Statement>>> ifStatements;
+        std::unique_ptr<Statement> elseBranch;
     };
 } // ast

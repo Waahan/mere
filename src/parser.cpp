@@ -144,9 +144,41 @@ namespace
         return expression;
     }
 
-    std::unique_ptr<ast::Expression> assignment(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Expression> logicalAnd(lexer::Tokenizer& iterator)
     {
         std::unique_ptr<ast::Expression> expression = equality(iterator);
+
+        while(is(iterator.getCurrentToken(), {tokens::TokenType::And}))
+        {
+            tokens::Token operation = iterator.consumeToken().value();
+
+            std::unique_ptr<ast::Expression> rightExpression = equality(iterator);
+
+            expression = std::make_unique<ast::Logical>(std::move(expression), operation, std::move(rightExpression));
+        }
+
+        return expression;
+    }
+
+    std::unique_ptr<ast::Expression> logicalOr(lexer::Tokenizer& iterator)
+    {
+        std::unique_ptr<ast::Expression> expression = logicalAnd(iterator);
+
+        while(is(iterator.getCurrentToken(), {tokens::TokenType::Or}))
+        {
+            tokens::Token operation = iterator.consumeToken().value();
+
+            std::unique_ptr<ast::Expression> rightExpression = logicalAnd(iterator);
+
+            expression = std::make_unique<ast::Logical>(std::move(expression), operation, std::move(rightExpression));
+        }
+
+        return expression;
+    }
+
+    std::unique_ptr<ast::Expression> assignment(lexer::Tokenizer& iterator)
+    {
+        std::unique_ptr<ast::Expression> expression = logicalOr(iterator);
 
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Equal}))
         {
@@ -203,6 +235,56 @@ namespace
             iterator.nextToken();
 
             return std::make_unique<ast::BlockStatement>(std::move(statements));
+        }
+        else if(is(iterator.getCurrentToken(), {tokens::TokenType::If}))
+        {
+            iterator.nextToken();
+
+            std::vector<std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>> ifStatements{};
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after if"};
+            iterator.nextToken();
+
+            std::unique_ptr<ast::Expression> firstCondition = express(iterator);
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for if condition"};
+            iterator.nextToken();
+
+            std::unique_ptr<ast::Statement> thenBranch = statement(iterator);
+
+            ifStatements.emplace_back(std::move(firstCondition), std::move(thenBranch));
+
+            std::unique_ptr<ast::Statement> elseBranch{nullptr};
+            while(is(iterator.getCurrentToken(), {tokens::TokenType::Else}))
+            {
+                iterator.nextToken();
+
+                if(is(iterator.getCurrentToken(), {tokens::TokenType::If}))
+                {
+                    iterator.nextToken();
+
+                    if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
+                        throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after if"};
+                    iterator.nextToken();
+
+                    std::unique_ptr<ast::Expression> condition = express(iterator);
+
+                    if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                        throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for if condition"};
+                    iterator.nextToken();
+
+                    ifStatements.emplace_back(std::move(condition), statement(iterator));
+                }
+                else
+                {
+                    elseBranch = statement(iterator);
+                    break;
+                }
+            }
+
+            return std::make_unique<ast::IfStatement>(std::move(ifStatements), std::move(elseBranch));
         }
 
         std::unique_ptr<ast::Expression> expression = express(iterator);
