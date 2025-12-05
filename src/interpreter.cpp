@@ -66,6 +66,44 @@ namespace
     }
 } //namespace
 
+std::expected<void, interpret::Error> interpret::Environment::define(const tokens::Token& name, std::any&& value)
+{
+    std::string variableName = std::get<std::string>(name.data);
+
+    if(symbols.contains(variableName))
+        return std::unexpected(interpret::Error{name, std::format("variable '{}' already defined", variableName)});
+
+    symbols[variableName] = value;
+
+    return std::expected<void, interpret::Error>();
+}
+
+std::expected<std::any, interpret::Error> interpret::Environment::get(const tokens::Token& name)
+{
+    std::string variableName = std::get<std::string>(name.data);
+
+    if(symbols.contains(variableName))
+        return symbols[variableName];
+
+    if(enclosing)
+        return enclosing->get(name);
+
+    return std::unexpected(interpret::Error{name, std::format("variable '{}' wasn't declared before use", variableName)});
+}
+
+std::expected<std::any, interpret::Error> interpret::Environment::assign(const tokens::Token& name, std::any&& value)
+{
+    std::string variableName = std::get<std::string>(name.data);
+
+    if(symbols.contains(variableName))
+        return symbols[variableName] = value;
+
+    if(enclosing)
+        return enclosing->assign(name, std::move(value));
+
+    return std::unexpected(interpret::Error{name, std::format("variable '{}' wasn't declared before assignment", variableName)});
+}
+
 std::any interpret::Interpreter::evaluate(ast::Expression& expression)
 {
     return expression.accept(*this);
@@ -168,22 +206,12 @@ std::any interpret::Interpreter::visitBinary(ast::Binary& expression)
 
 std::any interpret::Interpreter::visitVariable(ast::Variable& expression)
 {
-    std::string variableName = std::get<std::string>(expression.name.data);
-
-    if(!symbols.contains(variableName))
-        errorHandler.report(interpret::Error{expression.name, std::format("variable '{}' wasn't declared before use", variableName)});
-
-    return symbols[variableName];
+    return symbols->get(expression.name).or_else([&](interpret::Error error) { errorHandler.report(error); return std::expected<std::any, interpret::Error>(std::any{}); }).value();
 }
 
 std::any interpret::Interpreter::visitAssignment(ast::Assignment& expression)
 {
-    std::string variableName = std::get<std::string>(expression.name.data);
-
-    if(!symbols.contains(variableName))
-        errorHandler.report(interpret::Error{expression.name, std::format("variable '{}' wasn't declared before assignment", variableName)});
-
-    return symbols[variableName] = evaluate(*expression.value);
+    return symbols->assign(expression.name, evaluate(*expression.value)).or_else([&](interpret::Error error) { errorHandler.report(error); return std::expected<std::any, interpret::Error>(std::any{}); }).value();
 }
 
 void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
@@ -214,11 +242,17 @@ std::any interpret::Interpreter::visitPrintStatement(ast::PrintStatement& statem
 
 std::any interpret::Interpreter::visitVariableStatement(ast::VariableStatement& statement)
 {
-    std::string variableName = std::get<std::string>(statement.name.data);
+    std::expected<void, interpret::Error> result = symbols->define(statement.name, (statement.initalizer) ? evaluate(*statement.initalizer) : std::any{});
 
-    if(symbols.contains(variableName))
-        errorHandler.report(interpret::Error{statement.name, std::format("variable '{}' already defined", variableName)});
-    symbols[variableName] = (statement.initalizer) ? evaluate(*statement.initalizer) : std::any{};
+    if(!result.has_value())
+        errorHandler.report(result.error());
+
+    return std::any{};
+}
+
+std::any interpret::Interpreter::visitBlockStatement(ast::BlockStatement& statement)
+{
+    executeBlock(statement.statements);
 
     return std::any{};
 }
@@ -231,4 +265,21 @@ bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const
     errorHandler.report(interpret::Error{operation, std::format("unsupported operand types for {}: '{}' and '{}'", operation.type, anyTypeToString(left), anyTypeToString(right))});
 
     return false;
+}
+
+void interpret::Interpreter::executeBlock(std::vector<std::unique_ptr<ast::Statement>>& statements)
+{
+    symbols = std::make_unique<Environment>(std::move(symbols));
+
+    try
+    {
+        interpret(statements);
+    }
+    catch(std::exception&)
+    {
+        symbols = std::unique_ptr<Environment>{symbols->releaseEnclosing()};
+        throw;
+    }
+
+    symbols = std::unique_ptr<Environment>{symbols->releaseEnclosing()};
 }

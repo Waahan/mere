@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <any>
+#include <vector>
 
 #include "tokens.h"
 
@@ -17,6 +18,7 @@ namespace ast
     class ExpressionStatement;
     class PrintStatement;
     class VariableStatement;
+    class BlockStatement;
 
     class Visitor
     {
@@ -31,6 +33,7 @@ namespace ast
         virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
         virtual std::any visitPrintStatement(PrintStatement&) =0;
         virtual std::any visitVariableStatement(VariableStatement&) =0;
+        virtual std::any visitBlockStatement(BlockStatement&) =0;
     };
 
     struct Node
@@ -218,5 +221,23 @@ namespace ast
 
         tokens::Token name;
         std::unique_ptr<Expression> initalizer;
+    };
+
+    struct BlockStatement : public Statement
+    {
+        public:
+        BlockStatement(std::vector<std::unique_ptr<Statement>>&& setStatements) : statements{std::move(setStatements)} {}
+
+        BlockStatement(const BlockStatement& copyFrom) = delete;
+        BlockStatement& operator=(const BlockStatement& copyFrom) = delete;
+
+        BlockStatement(BlockStatement&& moveFrom) = default;
+        BlockStatement& operator=(BlockStatement&& moveFrom) = default;
+
+        ~BlockStatement() = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitBlockStatement(*this); }
+
+        std::vector<std::unique_ptr<Statement>> statements;
     };
 } // ast

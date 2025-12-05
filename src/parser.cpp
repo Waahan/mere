@@ -177,6 +177,8 @@ namespace
         iterator.nextToken();
     }
 
+    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator);
+
     std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
     {
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Print}))
@@ -186,6 +188,21 @@ namespace
             expectSemicolon(iterator);
 
             return std::make_unique<ast::PrintStatement>(std::move(expression));
+        }
+        else if(is(iterator.getCurrentToken(), {tokens::TokenType::LeftBrace}))
+        {
+            iterator.nextToken();
+
+            std::vector<std::unique_ptr<ast::Statement>> statements{};
+
+            while(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace, tokens::TokenType::EndOfFile}))
+                statements.push_back(declaration(iterator));
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected closing '}' for block"};
+            iterator.nextToken();
+
+            return std::make_unique<ast::BlockStatement>(std::move(statements));
         }
 
         std::unique_ptr<ast::Expression> expression = express(iterator);
@@ -236,13 +253,13 @@ std::vector<std::unique_ptr<ast::Statement>> parser::parse(lexer::Tokenizer& ite
         {
             statements.push_back(declaration(iterator));
         }
-        catch(parser::Error e)
+        catch(parser::Error& e)
         {
             errorHandler.report(e);
             synchronize(iterator);
             hadError = true;
         }
-        catch(lexer::Error e)
+        catch(lexer::Error& e)
         {
             errorHandler.report(e);
             synchronize(iterator);
