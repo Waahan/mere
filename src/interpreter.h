@@ -78,6 +78,7 @@ namespace interpret
         std::any visitVariableStatement(ast::VariableStatement& statement) override;
         std::any visitBlockStatement(ast::BlockStatement& statement) override;
         std::any visitIfStatement(ast::IfStatement& statement) override;
+        std::any visitWhileStatement(ast::WhileStatement& statement) override;
 
         private:
         bool assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right);

@@ -286,6 +286,75 @@ namespace
 
             return std::make_unique<ast::IfStatement>(std::move(ifStatements), std::move(elseBranch));
         }
+        else if(is(iterator.getCurrentToken(), {tokens::TokenType::While}))
+        {
+            iterator.nextToken();
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after while"};
+            iterator.nextToken();
+
+            std::unique_ptr<ast::Expression> condition = express(iterator);
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for while condition"};
+            iterator.nextToken();
+
+            return std::make_unique<ast::WhileStatement>(std::move(condition), statement(iterator));
+        }
+        else if(is(iterator.getCurrentToken(), {tokens::TokenType::For}))
+        {
+            iterator.nextToken();
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after for"};
+            iterator.nextToken();
+
+            std::unique_ptr<ast::Statement> initialisation{nullptr};
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+                initialisation = declaration(iterator);
+            else
+                iterator.nextToken();
+
+            std::unique_ptr<ast::Expression> condition{nullptr};
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+                condition = express(iterator);
+
+            expectSemicolon(iterator);
+
+            std::unique_ptr<ast::Expression> increment{nullptr};
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                increment = express(iterator);
+
+            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+                throw parser::Error{iterator.getCurrentToken().value(), "expected ending ')' for for loop"};
+            iterator.nextToken();
+
+            std::unique_ptr<ast::Statement> body = statement(iterator);
+
+            if(increment)
+            {
+                std::vector<std::unique_ptr<ast::Statement>> newBody{};
+                newBody.push_back(std::move(body));
+                newBody.push_back(std::make_unique<ast::ExpressionStatement>(std::move(increment)));
+                body = std::make_unique<ast::BlockStatement>(std::move(newBody));
+            }
+
+            if(!condition)
+                condition = std::make_unique<ast::Literal>(true);
+
+            body = std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body));
+
+            if(initialisation)
+            {
+                std::vector<std::unique_ptr<ast::Statement>> newBody{};
+                newBody.push_back(std::move(initialisation));
+                newBody.push_back(std::move(body));
+                body = std::make_unique<ast::BlockStatement>(std::move(newBody));
+            }
+
+            return body;
+        }
 
         std::unique_ptr<ast::Expression> expression = express(iterator);
         expectSemicolon(iterator);

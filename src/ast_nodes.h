@@ -21,6 +21,7 @@ namespace ast
     class VariableStatement;
     class BlockStatement;
     class IfStatement;
+    class WhileStatement;
 
     class Visitor
     {
@@ -38,6 +39,7 @@ namespace ast
         virtual std::any visitVariableStatement(VariableStatement&) =0;
         virtual std::any visitBlockStatement(BlockStatement&) =0;
         virtual std::any visitIfStatement(IfStatement&) =0;
+        virtual std::any visitWhileStatement(WhileStatement&) =0;
     };
 
     struct Node
@@ -282,5 +284,24 @@ namespace ast
 
         std::vector<std::pair<std::unique_ptr<Expression>, std::unique_ptr<Statement>>> ifStatements;
         std::unique_ptr<Statement> elseBranch;
+    };
+
+    struct WhileStatement : public Statement
+    {
+        public:
+        WhileStatement(std::unique_ptr<Expression>&& setCondition, std::unique_ptr<Statement> setBody) : condition{std::move(setCondition)}, body{std::move(setBody)} {}
+
+        WhileStatement(const WhileStatement& copyFrom) = delete;
+        WhileStatement& operator=(const WhileStatement& copyFrom) = delete;
+
+        WhileStatement(WhileStatement&& moveFrom) = default;
+        WhileStatement& operator=(WhileStatement&& moveFrom) = default;
+
+        ~WhileStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitWhileStatement(*this); }
+
+        std::unique_ptr<Expression> condition;
+        std::unique_ptr<Statement> body;
     };
 } // ast

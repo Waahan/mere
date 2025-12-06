@@ -292,6 +292,14 @@ std::any interpret::Interpreter::visitIfStatement(ast::IfStatement& statement)
     return std::any{};
 }
 
+std::any interpret::Interpreter::visitWhileStatement(ast::WhileStatement& statement)
+{
+    while(isTruthful(evaluate(*statement.condition)))
+        execute(*statement.body);
+
+    return std::any{};
+}
+
 bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right)
 {
     if(std::any_cast<tokens::NumberType>(&left) && std::any_cast<tokens::NumberType>(&right))
