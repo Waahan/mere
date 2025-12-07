@@ -16,59 +16,66 @@ namespace
         return false;
     }
 
+    bool consumeIf(lexer::Tokenizer& iterator, std::initializer_list<tokens::TokenType> types)
+    {
+        if(is(iterator.getCurrentToken(), types))
+        {
+            iterator.nextToken();
+            return true;
+        }
+
+        return false;
+    }
+
+    void expectTokenType(lexer::Tokenizer& iterator, tokens::TokenType type, std::string errorMessage)
+    {
+        if(!consumeIf(iterator, {type}))
+            throw parser::Error{iterator.tryGetCurrentToken(), errorMessage};
+    }
+
     std::unique_ptr<ast::Expression> express(lexer::Tokenizer& iterator);
 
     std::unique_ptr<ast::Expression> primary(lexer::Tokenizer& iterator)
     {
-        if(iterator.getCurrentToken().has_value())
+        switch(iterator.tryGetCurrentToken().type)
         {
-            switch(iterator.getCurrentToken().value().type)
-            {
-                case tokens::TokenType::LeftBracket:
-                    {
-                        iterator.nextToken();
-
-                        std::unique_ptr<ast::Expression> expression = express(iterator);
-
-                        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}) && iterator.getCurrentToken().has_value())
-                            throw parser::Error{iterator.getCurrentToken().value(), "expected an ')' closing the expression"};
-                        else if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                            throw iterator.getCurrentToken().error();
-
-                        iterator.nextToken();
-
-                        return std::make_unique<ast::Grouping>(std::move(expression));
-                    }
-
-                case tokens::TokenType::True:
+            case tokens::TokenType::LeftBracket:
+                {
                     iterator.nextToken();
-                    return std::make_unique<ast::Literal>(true);
 
-                case tokens::TokenType::False:
-                    iterator.nextToken();
-                    return std::make_unique<ast::Literal>(false);
+                    std::unique_ptr<ast::Expression> expression = express(iterator);
 
-                case tokens::TokenType::Null:
-                    iterator.nextToken();
-                    return std::make_unique<ast::Literal>(std::any{});
+                    expectTokenType(iterator, tokens::TokenType::RightBracket, "expected an ')' closing the expression");
 
-                case tokens::TokenType::Number:
-                    return std::make_unique<ast::Literal>(std::get<tokens::NumberType>(iterator.consumeToken().value().data));
+                    return std::make_unique<ast::Grouping>(std::move(expression));
+                }
 
-                case tokens::TokenType::String:
-                    return std::make_unique<ast::Literal>(std::get<std::string>(iterator.consumeToken().value().data));
+            case tokens::TokenType::True:
+                iterator.nextToken();
+                return std::make_unique<ast::Literal>(true);
 
-                case tokens::TokenType::Identifier:
-                    return std::make_unique<ast::Variable>(iterator.consumeToken().value());
+            case tokens::TokenType::False:
+                iterator.nextToken();
+                return std::make_unique<ast::Literal>(false);
 
-                default:
-                    break;
-            }
+            case tokens::TokenType::Null:
+                iterator.nextToken();
+                return std::make_unique<ast::Literal>(std::any{});
 
-            throw parser::Error{iterator.consumeToken().value(), "unexpected token"};
+            case tokens::TokenType::Number:
+                return std::make_unique<ast::Literal>(std::get<tokens::NumberType>(iterator.consumeToken().value().data));
+
+            case tokens::TokenType::String:
+                return std::make_unique<ast::Literal>(std::get<std::string>(iterator.consumeToken().value().data));
+
+            case tokens::TokenType::Identifier:
+                return std::make_unique<ast::Variable>(iterator.consumeToken().value());
+
+            default:
+                break;
         }
 
-        throw iterator.consumeToken().error();
+        throw parser::Error{iterator.consumeToken().value(), "unexpected token"};
     }
 
     std::unique_ptr<ast::Expression> unary(lexer::Tokenizer& iterator)
@@ -151,10 +158,9 @@ namespace
         while(is(iterator.getCurrentToken(), {tokens::TokenType::And}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-
             std::unique_ptr<ast::Expression> rightExpression = equality(iterator);
 
-            expression = std::make_unique<ast::Logical>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Logical>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -167,10 +173,9 @@ namespace
         while(is(iterator.getCurrentToken(), {tokens::TokenType::Or}))
         {
             tokens::Token operation = iterator.consumeToken().value();
-
             std::unique_ptr<ast::Expression> rightExpression = logicalAnd(iterator);
 
-            expression = std::make_unique<ast::Logical>(std::move(expression), operation, std::move(rightExpression));
+            expression = std::make_unique<ast::Logical>(std::move(expression), std::move(operation), std::move(rightExpression));
         }
 
         return expression;
@@ -199,189 +204,171 @@ namespace
         return assignment(iterator);
     }
 
-    void expectSemicolon(lexer::Tokenizer& iterator)
-    {
-        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}) && iterator.getCurrentToken().has_value())
-            throw parser::Error{iterator.consumeToken().value(), "expected semicolon"};
-        else if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-            throw iterator.getCurrentToken().error();
-
-        iterator.nextToken();
-    }
-
     std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator);
 
-    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> printStatement(lexer::Tokenizer& iterator)
     {
-        if(is(iterator.getCurrentToken(), {tokens::TokenType::Print}))
-        {
-            iterator.nextToken();
-            std::unique_ptr<ast::Expression> expression = express(iterator);
-            expectSemicolon(iterator);
-
-            return std::make_unique<ast::PrintStatement>(std::move(expression));
-        }
-        else if(is(iterator.getCurrentToken(), {tokens::TokenType::LeftBrace}))
-        {
-            iterator.nextToken();
-
-            std::vector<std::unique_ptr<ast::Statement>> statements{};
-
-            while(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace, tokens::TokenType::EndOfFile}))
-                statements.push_back(declaration(iterator));
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected closing '}' for block"};
-            iterator.nextToken();
-
-            return std::make_unique<ast::BlockStatement>(std::move(statements));
-        }
-        else if(is(iterator.getCurrentToken(), {tokens::TokenType::If}))
-        {
-            iterator.nextToken();
-
-            std::vector<std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>> ifStatements{};
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after if"};
-            iterator.nextToken();
-
-            std::unique_ptr<ast::Expression> firstCondition = express(iterator);
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for if condition"};
-            iterator.nextToken();
-
-            std::unique_ptr<ast::Statement> thenBranch = statement(iterator);
-
-            ifStatements.emplace_back(std::move(firstCondition), std::move(thenBranch));
-
-            std::unique_ptr<ast::Statement> elseBranch{nullptr};
-            while(is(iterator.getCurrentToken(), {tokens::TokenType::Else}))
-            {
-                iterator.nextToken();
-
-                if(is(iterator.getCurrentToken(), {tokens::TokenType::If}))
-                {
-                    iterator.nextToken();
-
-                    if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
-                        throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after if"};
-                    iterator.nextToken();
-
-                    std::unique_ptr<ast::Expression> condition = express(iterator);
-
-                    if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                        throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for if condition"};
-                    iterator.nextToken();
-
-                    ifStatements.emplace_back(std::move(condition), statement(iterator));
-                }
-                else
-                {
-                    elseBranch = statement(iterator);
-                    break;
-                }
-            }
-
-            return std::make_unique<ast::IfStatement>(std::move(ifStatements), std::move(elseBranch));
-        }
-        else if(is(iterator.getCurrentToken(), {tokens::TokenType::While}))
-        {
-            iterator.nextToken();
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after while"};
-            iterator.nextToken();
-
-            std::unique_ptr<ast::Expression> condition = express(iterator);
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected closing ')' for while condition"};
-            iterator.nextToken();
-
-            return std::make_unique<ast::WhileStatement>(std::move(condition), statement(iterator));
-        }
-        else if(is(iterator.getCurrentToken(), {tokens::TokenType::For}))
-        {
-            iterator.nextToken();
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::LeftBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected '(' after for"};
-            iterator.nextToken();
-
-            std::unique_ptr<ast::Statement> initialisation{nullptr};
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-                initialisation = declaration(iterator);
-            else
-                iterator.nextToken();
-
-            std::unique_ptr<ast::Expression> condition{nullptr};
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-                condition = express(iterator);
-
-            expectSemicolon(iterator);
-
-            std::unique_ptr<ast::Expression> increment{nullptr};
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                increment = express(iterator);
-
-            if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
-                throw parser::Error{iterator.getCurrentToken().value(), "expected ending ')' for for loop"};
-            iterator.nextToken();
-
-            std::unique_ptr<ast::Statement> body = statement(iterator);
-
-            if(increment)
-            {
-                std::vector<std::unique_ptr<ast::Statement>> newBody{};
-                newBody.push_back(std::move(body));
-                newBody.push_back(std::make_unique<ast::ExpressionStatement>(std::move(increment)));
-                body = std::make_unique<ast::BlockStatement>(std::move(newBody));
-            }
-
-            if(!condition)
-                condition = std::make_unique<ast::Literal>(true);
-
-            body = std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body));
-
-            if(initialisation)
-            {
-                std::vector<std::unique_ptr<ast::Statement>> newBody{};
-                newBody.push_back(std::move(initialisation));
-                newBody.push_back(std::move(body));
-                body = std::make_unique<ast::BlockStatement>(std::move(newBody));
-            }
-
-            return body;
-        }
-
         std::unique_ptr<ast::Expression> expression = express(iterator);
-        expectSemicolon(iterator);
+        expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
+
+        return std::make_unique<ast::PrintStatement>(std::move(expression));
+    }
+
+    std::unique_ptr<ast::Statement> expressionStatement(lexer::Tokenizer& iterator)
+    {
+        std::unique_ptr<ast::Expression> expression = express(iterator);
+        expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
 
         return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
 
-    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> blockStatement(lexer::Tokenizer& iterator)
     {
-        if(is(iterator.getCurrentToken(), {tokens::TokenType::Let}))
+        std::vector<std::unique_ptr<ast::Statement>> statements{};
+
+        while(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace, tokens::TokenType::EndOfFile}))
+            statements.push_back(declaration(iterator));
+        expectTokenType(iterator, tokens::TokenType::RightBrace, "expected closing '}' for block");
+
+        return std::make_unique<ast::BlockStatement>(std::move(statements));
+    }
+
+    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator);
+
+    std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>> parseIf(lexer::Tokenizer& iterator)
+    {
+        expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after if");
+        std::unique_ptr<ast::Expression> condition = express(iterator);
+        expectTokenType(iterator, tokens::TokenType::RightBracket, "expected closing ')' for if condition");
+
+        return std::make_pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>(std::move(condition), statement(iterator));
+    }
+
+    std::unique_ptr<ast::Statement> ifStatement(lexer::Tokenizer& iterator)
+    {
+        std::vector<std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>> ifStatements{};
+
+        ifStatements.emplace_back(parseIf(iterator));
+
+        std::unique_ptr<ast::Statement> elseBranch{nullptr};
+        while(consumeIf(iterator, {tokens::TokenType::Else}))
         {
+            if(consumeIf(iterator, {tokens::TokenType::If}))
+                ifStatements.emplace_back(parseIf(iterator));
+            else
+            {
+                elseBranch = statement(iterator);
+                break;
+            }
+        }
+
+        return std::make_unique<ast::IfStatement>(std::move(ifStatements), std::move(elseBranch));
+    }
+
+    std::unique_ptr<ast::Statement> whileStatement(lexer::Tokenizer& iterator)
+    {
+        expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after while");
+        std::unique_ptr<ast::Expression> condition = express(iterator);
+        expectTokenType(iterator, tokens::TokenType::RightBracket, "expected closing ')' for while condition");
+
+        return std::make_unique<ast::WhileStatement>(std::move(condition), statement(iterator));
+    }
+
+    std::unique_ptr<ast::Statement> forStatement(lexer::Tokenizer& iterator)
+    {
+        expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after for");
+
+        std::unique_ptr<ast::Statement> initialisation{nullptr};
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+            initialisation = declaration(iterator);
+        else
             iterator.nextToken();
 
-            tokens::Token name = iterator.consumeToken().value();
-            if(name.type != tokens::TokenType::Identifier)
-                throw parser::Error{name, "expected indentifier after let"};
+        std::unique_ptr<ast::Expression> condition{nullptr};
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+            condition = express(iterator);
+        expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
 
-            std::unique_ptr<ast::Expression> expression{nullptr};
-            if(is(iterator.getCurrentToken(), {tokens::TokenType::Equal}))
-            {
-                iterator.nextToken();
-                expression = express(iterator);
-            }
-            expectSemicolon(iterator);
+        std::unique_ptr<ast::Expression> increment{nullptr};
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+            increment = express(iterator);
 
-            return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
+        expectTokenType(iterator, tokens::TokenType::RightBracket, "expected ending ')' for for loop");
+
+        std::unique_ptr<ast::Statement> body = statement(iterator);
+
+        if(increment)
+        {
+            std::vector<std::unique_ptr<ast::Statement>> newBody{};
+            newBody.push_back(std::move(body));
+            newBody.push_back(std::make_unique<ast::ExpressionStatement>(std::move(increment)));
+            body = std::make_unique<ast::BlockStatement>(std::move(newBody));
         }
+
+        if(!condition)
+            condition = std::make_unique<ast::Literal>(true);
+
+        body = std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body));
+
+        if(initialisation)
+        {
+            std::vector<std::unique_ptr<ast::Statement>> newBody{};
+            newBody.push_back(std::move(initialisation));
+            newBody.push_back(std::move(body));
+            body = std::make_unique<ast::BlockStatement>(std::move(newBody));
+        }
+
+        return body;
+    }
+
+    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
+    {
+        switch(iterator.tryGetCurrentToken().type)
+        {
+            case tokens::TokenType::Print:
+                iterator.nextToken();
+                return printStatement(iterator);
+
+            case tokens::TokenType::LeftBrace:
+                iterator.nextToken();
+                return blockStatement(iterator);
+
+            case tokens::TokenType::If:
+                iterator.nextToken();
+                return ifStatement(iterator);
+
+            case tokens::TokenType::While:
+                iterator.nextToken();
+                return whileStatement(iterator);
+
+            case tokens::TokenType::For:
+                iterator.nextToken();
+                return forStatement(iterator);
+
+            default:
+                return expressionStatement(iterator);
+        }
+    }
+
+    std::unique_ptr<ast::Statement> variableDeclaration(lexer::Tokenizer& iterator)
+    {
+        tokens::Token name = iterator.tryConsumeToken();
+        if(name.type != tokens::TokenType::Identifier)
+            throw parser::Error{name, "expected indentifier after let"};
+
+        std::unique_ptr<ast::Expression> expression{nullptr};
+        if(consumeIf(iterator, {tokens::TokenType::Equal}))
+            expression = express(iterator);
+
+        expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
+
+        return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
+    }
+
+    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator)
+    {
+        if(consumeIf(iterator, {tokens::TokenType::Let}))
+            return variableDeclaration(iterator);
 
         return statement(iterator);
     }
