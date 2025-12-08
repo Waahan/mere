@@ -22,6 +22,8 @@ namespace ast
     class BlockStatement;
     class IfStatement;
     class WhileStatement;
+    class BreakStatement;
+    class ContinueStatement;
 
     class Visitor
     {
@@ -40,6 +42,8 @@ namespace ast
         virtual std::any visitBlockStatement(BlockStatement&) =0;
         virtual std::any visitIfStatement(IfStatement&) =0;
         virtual std::any visitWhileStatement(WhileStatement&) =0;
+        virtual std::any visitBreakStatement(BreakStatement&) =0;
+        virtual std::any visitContinueStatement(ContinueStatement&) =0;
     };
 
     struct Node
@@ -289,7 +293,7 @@ namespace ast
     struct WhileStatement : public Statement
     {
         public:
-        WhileStatement(std::unique_ptr<Expression>&& setCondition, std::unique_ptr<Statement> setBody) : condition{std::move(setCondition)}, body{std::move(setBody)} {}
+        WhileStatement(std::unique_ptr<Expression>&& setCondition, std::unique_ptr<Statement> setBody, bool setHasIncrement = false) : condition{std::move(setCondition)}, body{std::move(setBody)}, hasIncrement{setHasIncrement} {}
 
         WhileStatement(const WhileStatement& copyFrom) = delete;
         WhileStatement& operator=(const WhileStatement& copyFrom) = delete;
@@ -303,5 +307,38 @@ namespace ast
 
         std::unique_ptr<Expression> condition;
         std::unique_ptr<Statement> body;
+        bool hasIncrement;
+    };
+
+    class BreakStatement : public Statement
+    {
+        public:
+        BreakStatement() = default;
+
+        BreakStatement(const BreakStatement& copyFrom) = delete;
+        BreakStatement& operator=(const BreakStatement& copyFrom) = delete;
+
+        BreakStatement(BreakStatement&& moveFrom) = default;
+        BreakStatement& operator=(BreakStatement&& moveFrom) = default;
+
+        ~BreakStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitBreakStatement(*this); }
+    };
+
+    class ContinueStatement : public Statement
+    {
+        public:
+        ContinueStatement() = default;
+
+        ContinueStatement(const ContinueStatement& copyFrom) = delete;
+        ContinueStatement& operator=(const ContinueStatement& copyFrom) = delete;
+
+        ContinueStatement(ContinueStatement&& moveFrom) = default;
+        ContinueStatement& operator=(ContinueStatement&& moveFrom) = default;
+
+        ~ContinueStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitContinueStatement(*this); }
     };
 } // ast

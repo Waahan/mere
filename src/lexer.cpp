@@ -26,7 +26,8 @@ namespace {
             {"false", tokens::TokenType::False}, {"and", tokens::TokenType::And},
             {"or", tokens::TokenType::Or}, {"if", tokens::TokenType::If},
             {"else", tokens::TokenType::Else}, {"for", tokens::TokenType::For},
-            {"while", tokens::TokenType::While}, {"let", tokens::TokenType::Let},
+            {"while", tokens::TokenType::While}, {"break", tokens::TokenType::Break},
+            {"continue", tokens::TokenType::Continue}, {"let", tokens::TokenType::Let},
             {"null", tokens::TokenType::Null}, {"print", tokens::TokenType::Print}
         };
 

@@ -204,7 +204,7 @@ namespace
         return assignment(iterator);
     }
 
-    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator);
+    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator, unsigned int loopDepth);
 
     std::unique_ptr<ast::Statement> printStatement(lexer::Tokenizer& iterator)
     {
@@ -222,42 +222,42 @@ namespace
         return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
 
-    std::unique_ptr<ast::Statement> blockStatement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> blockStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         std::vector<std::unique_ptr<ast::Statement>> statements{};
 
         while(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBrace, tokens::TokenType::EndOfFile}))
-            statements.push_back(declaration(iterator));
+            statements.push_back(declaration(iterator, loopDepth));
         expectTokenType(iterator, tokens::TokenType::RightBrace, "expected closing '}' for block");
 
         return std::make_unique<ast::BlockStatement>(std::move(statements));
     }
 
-    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator);
+    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator, unsigned int loopDepth);
 
-    std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>> parseIf(lexer::Tokenizer& iterator)
+    std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>> parseIf(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after if");
         std::unique_ptr<ast::Expression> condition = express(iterator);
         expectTokenType(iterator, tokens::TokenType::RightBracket, "expected closing ')' for if condition");
 
-        return std::make_pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>(std::move(condition), statement(iterator));
+        return std::make_pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>(std::move(condition), statement(iterator, loopDepth));
     }
 
-    std::unique_ptr<ast::Statement> ifStatement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> ifStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         std::vector<std::pair<std::unique_ptr<ast::Expression>, std::unique_ptr<ast::Statement>>> ifStatements{};
 
-        ifStatements.emplace_back(parseIf(iterator));
+        ifStatements.emplace_back(parseIf(iterator, loopDepth));
 
         std::unique_ptr<ast::Statement> elseBranch{nullptr};
         while(consumeIf(iterator, {tokens::TokenType::Else}))
         {
             if(consumeIf(iterator, {tokens::TokenType::If}))
-                ifStatements.emplace_back(parseIf(iterator));
+                ifStatements.emplace_back(parseIf(iterator, loopDepth));
             else
             {
-                elseBranch = statement(iterator);
+                elseBranch = statement(iterator, loopDepth);
                 break;
             }
         }
@@ -265,22 +265,28 @@ namespace
         return std::make_unique<ast::IfStatement>(std::move(ifStatements), std::move(elseBranch));
     }
 
-    std::unique_ptr<ast::Statement> whileStatement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> whileStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
+        loopDepth++;
+
         expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after while");
         std::unique_ptr<ast::Expression> condition = express(iterator);
         expectTokenType(iterator, tokens::TokenType::RightBracket, "expected closing ')' for while condition");
 
-        return std::make_unique<ast::WhileStatement>(std::move(condition), statement(iterator));
+        std::unique_ptr<ast::Statement> body = statement(iterator, loopDepth);
+
+        return std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body));
     }
 
-    std::unique_ptr<ast::Statement> forStatement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> forStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
+        loopDepth++;
+
         expectTokenType(iterator, tokens::TokenType::LeftBracket, "expected '(' after for");
 
         std::unique_ptr<ast::Statement> initialisation{nullptr};
         if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
-            initialisation = declaration(iterator);
+            initialisation = declaration(iterator, loopDepth);
         else
             iterator.nextToken();
 
@@ -295,7 +301,8 @@ namespace
 
         expectTokenType(iterator, tokens::TokenType::RightBracket, "expected ending ')' for for loop");
 
-        std::unique_ptr<ast::Statement> body = statement(iterator);
+        std::unique_ptr<ast::Statement> body = statement(iterator, loopDepth);
+        bool hasIncrement = (bool)increment;
 
         if(increment)
         {
@@ -308,7 +315,7 @@ namespace
         if(!condition)
             condition = std::make_unique<ast::Literal>(true);
 
-        body = std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body));
+        body = std::make_unique<ast::WhileStatement>(std::move(condition), std::move(body), hasIncrement);
 
         if(initialisation)
         {
@@ -321,7 +328,7 @@ namespace
         return body;
     }
 
-    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         switch(iterator.tryGetCurrentToken().type)
         {
@@ -331,19 +338,33 @@ namespace
 
             case tokens::TokenType::LeftBrace:
                 iterator.nextToken();
-                return blockStatement(iterator);
+                return blockStatement(iterator, loopDepth);
 
             case tokens::TokenType::If:
                 iterator.nextToken();
-                return ifStatement(iterator);
+                return ifStatement(iterator, loopDepth);
 
             case tokens::TokenType::While:
                 iterator.nextToken();
-                return whileStatement(iterator);
+                return whileStatement(iterator, loopDepth);
 
             case tokens::TokenType::For:
                 iterator.nextToken();
-                return forStatement(iterator);
+                return forStatement(iterator, loopDepth);
+
+            case tokens::TokenType::Break:
+                if(loopDepth == 0)
+                    throw parser::Error{iterator.tryConsumeToken(), "break outside of loop"};
+                iterator.nextToken();
+                expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
+                return std::make_unique<ast::BreakStatement>();
+
+            case tokens::TokenType::Continue:
+                if(loopDepth == 0)
+                    throw parser::Error{iterator.tryConsumeToken(), "continue outside of loop"};
+                iterator.nextToken();
+                expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
+                return std::make_unique<ast::ContinueStatement>();
 
             default:
                 return expressionStatement(iterator);
@@ -365,12 +386,12 @@ namespace
         return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
     }
 
-    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         if(consumeIf(iterator, {tokens::TokenType::Let}))
             return variableDeclaration(iterator);
 
-        return statement(iterator);
+        return statement(iterator, loopDepth);
     }
 
     void synchronize(lexer::Tokenizer& iterator)
@@ -389,7 +410,7 @@ std::vector<std::unique_ptr<ast::Statement>> parser::parse(lexer::Tokenizer& ite
     {
         try
         {
-            statements.push_back(declaration(iterator));
+            statements.push_back(declaration(iterator, 0));
         }
         catch(parser::Error& e)
         {

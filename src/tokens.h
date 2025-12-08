@@ -50,6 +50,8 @@ namespace tokens
         Else,
         For,
         While,
+        Break,
+        Continue,
 
         Let,
         Null,
@@ -144,6 +146,10 @@ namespace tokens
                 return "For";
             case While:
                 return "While";
+            case Break:
+                return "Break";
+            case Continue:
+                return "Continue";
             case Let:
                 return "Let";
             case Null:

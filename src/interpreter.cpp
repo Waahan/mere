@@ -64,6 +64,9 @@ namespace
 
         return "Unknown type";
     }
+
+    struct Break : public std::exception {};
+    struct Continue : public std::exception {};
 } //namespace
 
 std::expected<void, interpret::Error> interpret::Environment::define(const tokens::Token& name, std::any&& value)
@@ -295,9 +298,37 @@ std::any interpret::Interpreter::visitIfStatement(ast::IfStatement& statement)
 std::any interpret::Interpreter::visitWhileStatement(ast::WhileStatement& statement)
 {
     while(isTruthful(evaluate(*statement.condition)))
-        execute(*statement.body);
+    {
+        try
+        {
+            execute(*statement.body);
+        }
+        catch(Break&)
+        {
+            break;
+        }
+        catch(Continue&)
+        {
+            if(statement.hasIncrement)
+            {
+                ast::BlockStatement* block = dynamic_cast<ast::BlockStatement*>(statement.body.get());
+                execute(*block->statements[block->statements.size() - 1]);
+            }
+            continue;
+        }
+    }
 
     return std::any{};
+}
+
+std::any interpret::Interpreter::visitBreakStatement(ast::BreakStatement&)
+{
+    throw Break{};
+}
+
+std::any interpret::Interpreter::visitContinueStatement(ast::ContinueStatement&)
+{
+    throw Continue{};
 }
 
 bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right)
