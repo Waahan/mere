@@ -8,26 +8,31 @@
 
 namespace ast
 {
-    class Literal;
-    class Grouping;
-    class Unary;
-    class Binary;
-    class Variable;
-    class Assignment;
-    class Logical;
+    struct Literal;
+    struct Grouping;
+    struct Unary;
+    struct Binary;
+    struct Variable;
+    struct Assignment;
+    struct Logical;
+    struct Call;
 
-    class ExpressionStatement;
-    class PrintStatement;
-    class VariableStatement;
-    class BlockStatement;
-    class IfStatement;
-    class WhileStatement;
-    class BreakStatement;
-    class ContinueStatement;
+    struct ExpressionStatement;
+    struct PrintStatement;
+    struct VariableStatement;
+    struct BlockStatement;
+    struct IfStatement;
+    struct WhileStatement;
+    struct BreakStatement;
+    struct ContinueStatement;
+    struct FunctionStatement;
+    struct ReturnStatement;
 
     class Visitor
     {
         public:
+        virtual ~Visitor() = default;
+
         virtual std::any visitLiteral(Literal&) =0;
         virtual std::any visitGrouping(Grouping&) =0;
         virtual std::any visitUnary(Unary&) =0;
@@ -35,6 +40,7 @@ namespace ast
         virtual std::any visitVariable(Variable&) =0;
         virtual std::any visitAssignment(Assignment&) =0;
         virtual std::any visitLogical(Logical&) =0;
+        virtual std::any visitCall(Call&) =0;
 
         virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
         virtual std::any visitPrintStatement(PrintStatement&) =0;
@@ -44,6 +50,8 @@ namespace ast
         virtual std::any visitWhileStatement(WhileStatement&) =0;
         virtual std::any visitBreakStatement(BreakStatement&) =0;
         virtual std::any visitContinueStatement(ContinueStatement&) =0;
+        virtual std::any visitFunctionStatement(FunctionStatement&) =0;
+        virtual std::any visitReturnStatement(ReturnStatement&) =0;
     };
 
     struct Node
@@ -198,6 +206,26 @@ namespace ast
         std::unique_ptr<Expression> right;
     };
 
+    struct Call : public Expression
+    {
+        public:
+        Call(std::unique_ptr<Expression>&& setCallee, tokens::Token setBracket, std::vector<std::unique_ptr<Expression>>&& setArguments) : callee{std::move(setCallee)}, bracket{setBracket}, arguments{std::move(setArguments)} {}
+
+        Call(const Call& copyFrom) = delete;
+        Call& operator=(const Call& copyFrom) = delete;
+
+        Call(Call&& moveFrom) = default;
+        Call& operator=(Call&& moveFrom) = default;
+
+        ~Call() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitCall(*this); }
+
+        std::unique_ptr<Expression> callee;
+        tokens::Token bracket;
+        std::vector<std::unique_ptr<Expression>> arguments;
+    };
+
     struct ExpressionStatement : public Statement
     {
         public:
@@ -310,7 +338,7 @@ namespace ast
         bool hasIncrement;
     };
 
-    class BreakStatement : public Statement
+    struct BreakStatement : public Statement
     {
         public:
         BreakStatement() = default;
@@ -326,7 +354,7 @@ namespace ast
         std::any accept(Visitor& visitor) override { return visitor.visitBreakStatement(*this); }
     };
 
-    class ContinueStatement : public Statement
+    struct ContinueStatement : public Statement
     {
         public:
         ContinueStatement() = default;
@@ -340,5 +368,44 @@ namespace ast
         ~ContinueStatement() override = default;
 
         std::any accept(Visitor& visitor) override { return visitor.visitContinueStatement(*this); }
+    };
+
+    struct FunctionStatement : public Statement
+    {
+        public:
+        FunctionStatement(tokens::Token&& setName, std::vector<tokens::Token>&& setParameters, std::shared_ptr<std::vector<std::unique_ptr<ast::Statement>>>&& setBody) : name{std::move(setName)}, parameters{std::move(setParameters)}, body{std::move(setBody)} {}
+
+        FunctionStatement(const FunctionStatement& copyFrom) = delete;
+        FunctionStatement& operator=(const FunctionStatement& copyFrom) = delete;
+
+        FunctionStatement(FunctionStatement&& moveFrom) = default;
+        FunctionStatement& operator=(FunctionStatement&& moveFrom) = default;
+
+        ~FunctionStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitFunctionStatement(*this); }
+
+        tokens::Token name;
+        std::vector<tokens::Token> parameters;
+        std::shared_ptr<std::vector<std::unique_ptr<ast::Statement>>> body;
+    };
+
+    struct ReturnStatement : public Statement
+    {
+        public:
+        ReturnStatement(tokens::Token&& setName, std::unique_ptr<Expression>&& setValue) : name{std::move(setName)}, value{std::move(setValue)} {}
+
+        ReturnStatement(const ReturnStatement& copyFrom) = delete;
+        ReturnStatement& operator=(const ReturnStatement& copyFrom) = delete;
+
+        ReturnStatement(ReturnStatement&& moveFrom) = default;
+        ReturnStatement& operator=(ReturnStatement&& moveFrom) = default;
+
+        ~ReturnStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitReturnStatement(*this); }
+
+        tokens::Token name;
+        std::unique_ptr<Expression> value;
     };
 } // ast

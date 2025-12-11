@@ -1,6 +1,8 @@
 #include "interpreter.h"
 
 #include <print>
+#include <limits>
+#include <chrono>
 
 namespace
 {
@@ -33,6 +35,11 @@ namespace
             if(const std::string* rightValue = std::any_cast<std::string>(&right))
                 return *leftValue == *rightValue;
         }
+        else if(const std::shared_ptr<interpret::Callable>* leftValue = std::any_cast<std::shared_ptr<interpret::Callable>>(&left))
+        {
+            if(const std::shared_ptr<interpret::Callable>* rightValue = std::any_cast<std::shared_ptr<interpret::Callable>>(&right))
+                return *leftValue == *rightValue;
+        }
 
         return false;
     }
@@ -47,6 +54,8 @@ namespace
             return "float";
         else if(std::any_cast<std::string>(&value))
             return "string";
+        else if(std::any_cast<std::shared_ptr<interpret::Callable>>(&value))
+            return "function";
 
         return "Unknown type";
     }
@@ -61,13 +70,61 @@ namespace
             return std::format("{}", *number);
         else if(const std::string* str = std::any_cast<std::string>(&value))
             return *str;
+        else if(const std::shared_ptr<interpret::Callable>* function = std::any_cast<std::shared_ptr<interpret::Callable>>(&value))
+            return (*function)->toString();
 
         return "Unknown type";
     }
 
     struct Break : public std::exception {};
     struct Continue : public std::exception {};
+    struct Return : public std::exception
+    {
+        Return(std::any&& setValue) : value{std::move(setValue)} {}
+
+        std::any value;
+    };
 } //namespace
+
+class interpret::InterpreterFunction : public interpret::Callable
+{
+    public:
+    InterpreterFunction(ast::FunctionStatement& function, std::shared_ptr<interpret::Environment> setClosure) : name{function.name}, parameters{function.parameters}, body{function.body}, closure{setClosure} {}
+
+    InterpreterFunction(const InterpreterFunction& copyFrom) = default;
+    InterpreterFunction& operator=(const InterpreterFunction& copyFrom) = default;
+
+    InterpreterFunction(InterpreterFunction&& moveFrom) = default;
+    InterpreterFunction& operator=(InterpreterFunction&& moveFrom) = default;
+
+    ~InterpreterFunction() override = default;
+
+    std::any call(interpret::Interpreter& interpreter, std::vector<std::any>& passedParameters) override
+    {
+        std::shared_ptr<interpret::Environment> environment{std::make_shared<interpret::Environment>(closure)};
+        for(std::vector<tokens::Token>::size_type parameter = 0; parameter < parameters.size(); parameter++)
+            environment->define(parameters[parameter], std::move(passedParameters[parameter]));
+
+        try
+        {
+            interpreter.executeBlock(*body, environment);
+        }
+        catch(Return& value)
+        {
+            return std::move(value.value);
+        }
+
+        return std::any{};
+    }
+    unsigned int arity() override { return parameters.size(); }
+    std::string toString() override { return std::format("<fn {}>", std::get<std::string>(name.data)); }
+
+    private:
+    tokens::Token name;
+    std::vector<tokens::Token> parameters;
+    std::shared_ptr<std::vector<std::unique_ptr<ast::Statement>>> body;
+    std::shared_ptr<interpret::Environment> closure;
+};
 
 std::expected<void, interpret::Error> interpret::Environment::define(const tokens::Token& name, std::any&& value)
 {
@@ -79,6 +136,11 @@ std::expected<void, interpret::Error> interpret::Environment::define(const token
     symbols[variableName] = value;
 
     return std::expected<void, interpret::Error>();
+}
+
+std::expected<void, interpret::Error> interpret::Environment::define(const std::string& name, std::any&& value)
+{
+    return define(tokens::Token{tokens::TokenType::Identifier, std::numeric_limits<tokens::LineType>::max(), name}, std::move(value));
 }
 
 std::expected<std::any, interpret::Error> interpret::Environment::get(const tokens::Token& name)
@@ -105,6 +167,12 @@ std::expected<std::any, interpret::Error> interpret::Environment::assign(const t
         return enclosing->assign(name, std::move(value));
 
     return std::unexpected(interpret::Error{name, std::format("variable '{}' wasn't declared before assignment", variableName)});
+}
+
+interpret::Interpreter::Interpreter(ErrorHandler& setErrorHandler)
+    : errorHandler{setErrorHandler}, symbols{new Environment{}}, global{*symbols}
+{
+    global.define("time", std::shared_ptr<Callable>{new NativeFunction{[](Interpreter&, std::vector<std::any>&) -> std::any { return std::chrono::duration<tokens::NumberType>(std::chrono::steady_clock::now().time_since_epoch()).count(); }, 0, "time"}});
 }
 
 std::any interpret::Interpreter::evaluate(ast::Expression& expression)
@@ -235,6 +303,27 @@ std::any interpret::Interpreter::visitLogical(ast::Logical& expression)
     return evaluate(*expression.right);
 }
 
+std::any interpret::Interpreter::visitCall(ast::Call& expression)
+{
+    std::any callee = evaluate(*expression.callee);
+
+    std::vector<std::any> arguments{};
+    for(std::unique_ptr<ast::Expression>& argument : expression.arguments)
+        arguments.push_back(evaluate(*argument));
+
+    if(std::shared_ptr<interpret::Callable>* function = std::any_cast<std::shared_ptr<interpret::Callable>>(&callee))
+    {
+        if(arguments.size() != (*function)->arity())
+            errorHandler.report(interpret::Error{expression.bracket, std::format("unexpected number of arguments, expected number: {}, got: {}", (*function)->arity(), arguments.size())});
+        else
+            return (*function)->call(*this, arguments);
+    }
+    else
+        errorHandler.report(interpret::Error{expression.bracket, std::format("can't call type: '{}', can only call classes and functions", anyTypeToString(callee))});
+
+    return std::any{};
+}
+
 void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
 {
     for(std::unique_ptr<ast::Statement>& statement : statements)
@@ -273,7 +362,7 @@ std::any interpret::Interpreter::visitVariableStatement(ast::VariableStatement& 
 
 std::any interpret::Interpreter::visitBlockStatement(ast::BlockStatement& statement)
 {
-    executeBlock(statement.statements);
+    executeBlock(statement.statements, std::make_shared<Environment>(symbols));
 
     return std::any{};
 }
@@ -331,6 +420,23 @@ std::any interpret::Interpreter::visitContinueStatement(ast::ContinueStatement&)
     throw Continue{};
 }
 
+std::any interpret::Interpreter::visitFunctionStatement(ast::FunctionStatement& statement)
+{
+    std::expected<void, interpret::Error> result = symbols->define(statement.name, std::shared_ptr<interpret::Callable>{new InterpreterFunction{statement, symbols->closureClone(symbols)}});
+
+    if(!result.has_value())
+        errorHandler.report(result.error());
+
+    return std::any{};
+}
+
+std::any interpret::Interpreter::visitReturnStatement(ast::ReturnStatement& statement)
+{
+    throw Return{(statement.value) ? evaluate(*statement.value) : std::any{}};
+
+    return std::any{};
+}
+
 bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const std::any& left, const std::any& right)
 {
     if(std::any_cast<tokens::NumberType>(&left) && std::any_cast<tokens::NumberType>(&right))
@@ -341,9 +447,11 @@ bool interpret::Interpreter::assertNumberOperands(tokens::Token operation, const
     return false;
 }
 
-void interpret::Interpreter::executeBlock(std::vector<std::unique_ptr<ast::Statement>>& statements)
+void interpret::Interpreter::executeBlock(std::vector<std::unique_ptr<ast::Statement>>& statements, std::shared_ptr<interpret::Environment> environment)
 {
-    symbols = std::make_unique<Environment>(std::move(symbols));
+    std::shared_ptr<interpret::Environment> previous = symbols;
+
+    symbols = environment;
 
     try
     {
@@ -351,9 +459,9 @@ void interpret::Interpreter::executeBlock(std::vector<std::unique_ptr<ast::State
     }
     catch(std::exception&)
     {
-        symbols = std::unique_ptr<Environment>{symbols->releaseEnclosing()};
+        symbols = previous;
         throw;
     }
 
-    symbols = std::unique_ptr<Environment>{symbols->releaseEnclosing()};
+    symbols = previous;
 }

@@ -78,6 +78,38 @@ namespace
         throw parser::Error{iterator.consumeToken().value(), "unexpected token"};
     }
 
+    std::unique_ptr<ast::Expression> finishCall(lexer::Tokenizer& iterator, std::unique_ptr<ast::Expression>&& callee)
+    {
+        std::vector<std::unique_ptr<ast::Expression>> arguments{};
+
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+        {
+            do {
+                arguments.push_back(express(iterator));
+            } while(consumeIf(iterator, {tokens::TokenType::Comma}));
+        }
+
+        if(iterator.tryGetCurrentToken().type != tokens::TokenType::RightBracket)
+            throw parser::Error{iterator.consumeToken().value(), "expected ')' after arguments"};
+
+        return std::make_unique<ast::Call>(std::move(callee), iterator.consumeToken().value(), std::move(arguments));
+    }
+
+    std::unique_ptr<ast::Expression> call(lexer::Tokenizer& iterator)
+    {
+        std::unique_ptr<ast::Expression> expression = primary(iterator);
+
+        while(true)
+        {
+            if(consumeIf(iterator, {tokens::TokenType::LeftBracket}))
+                expression = finishCall(iterator, std::move(expression));
+            else
+                break;
+        }
+
+        return expression;
+    }
+
     std::unique_ptr<ast::Expression> unary(lexer::Tokenizer& iterator)
     {
         if(is(iterator.getCurrentToken(), {tokens::TokenType::Bang, tokens::TokenType::Minus}))
@@ -88,7 +120,7 @@ namespace
             return std::make_unique<ast::Unary>(std::move(operation), std::move(rightExpression));
         }
 
-        return primary(iterator);
+        return call(iterator);
     }
 
     std::unique_ptr<ast::Expression> factor(lexer::Tokenizer& iterator)
@@ -222,7 +254,7 @@ namespace
         return std::make_unique<ast::ExpressionStatement>(std::move(expression));
     }
 
-    std::unique_ptr<ast::Statement> blockStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
+    std::vector<std::unique_ptr<ast::Statement>>  blockStatement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         std::vector<std::unique_ptr<ast::Statement>> statements{};
 
@@ -230,7 +262,7 @@ namespace
             statements.push_back(declaration(iterator, loopDepth));
         expectTokenType(iterator, tokens::TokenType::RightBrace, "expected closing '}' for block");
 
-        return std::make_unique<ast::BlockStatement>(std::move(statements));
+        return statements;
     }
 
     std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator, unsigned int loopDepth);
@@ -328,6 +360,19 @@ namespace
         return body;
     }
 
+    std::unique_ptr<ast::Statement> returnStatement(lexer::Tokenizer& iterator)
+    {
+        tokens::Token keyword = iterator.consumeToken().value();
+
+        std::unique_ptr<ast::Expression> value{nullptr};
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::Semicolon}))
+            value = express(iterator);
+
+        expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
+
+        return std::make_unique<ast::ReturnStatement>(std::move(keyword), std::move(value));
+    }
+
     std::unique_ptr<ast::Statement> statement(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         switch(iterator.tryGetCurrentToken().type)
@@ -338,7 +383,7 @@ namespace
 
             case tokens::TokenType::LeftBrace:
                 iterator.nextToken();
-                return blockStatement(iterator, loopDepth);
+                return std::make_unique<ast::BlockStatement>(blockStatement(iterator, loopDepth));
 
             case tokens::TokenType::If:
                 iterator.nextToken();
@@ -366,6 +411,9 @@ namespace
                 expectTokenType(iterator, tokens::TokenType::Semicolon, "expected semicolon");
                 return std::make_unique<ast::ContinueStatement>();
 
+            case tokens::TokenType::Return:
+                return returnStatement(iterator);
+
             default:
                 return expressionStatement(iterator);
         }
@@ -375,7 +423,7 @@ namespace
     {
         tokens::Token name = iterator.tryConsumeToken();
         if(name.type != tokens::TokenType::Identifier)
-            throw parser::Error{name, "expected indentifier after let"};
+            throw parser::Error{name, "expected identifier after let"};
 
         std::unique_ptr<ast::Expression> expression{nullptr};
         if(consumeIf(iterator, {tokens::TokenType::Equal}))
@@ -386,10 +434,38 @@ namespace
         return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
     }
 
+    std::unique_ptr<ast::Statement> functionDeclaration(lexer::Tokenizer& iterator)
+    {
+        tokens::Token name = iterator.tryConsumeToken();
+        if(name.type != tokens::TokenType::Identifier)
+            throw parser::Error{name, "expected identifier after func"};
+
+        expectTokenType(iterator, tokens::TokenType::LeftBracket, std::format("expected '(' after {} name", std::get<std::string>(name.data)));
+
+        std::vector<tokens::Token> parameters{};
+        if(!is(iterator.getCurrentToken(), {tokens::TokenType::RightBracket}))
+        {
+            do
+            {
+                if(iterator.tryGetCurrentToken().type != tokens::TokenType::Identifier)
+                    throw parser::Error{iterator.consumeToken().value(), "expected parameter name"};
+
+                parameters.push_back(iterator.consumeToken().value());
+            } while(consumeIf(iterator, {tokens::TokenType::Comma}));
+        }
+
+        expectTokenType(iterator, tokens::TokenType::RightBracket, "expected ')' after parameters");
+        expectTokenType(iterator, tokens::TokenType::LeftBrace, "expected '{' after function declaration");
+
+        return std::make_unique<ast::FunctionStatement>(std::move(name), std::move(parameters), std::make_shared<std::vector<std::unique_ptr<ast::Statement>>>(blockStatement(iterator, 0)));
+    }
+
     std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         if(consumeIf(iterator, {tokens::TokenType::Let}))
             return variableDeclaration(iterator);
+        else if(consumeIf(iterator, {tokens::TokenType::Func}))
+            return functionDeclaration(iterator);
 
         return statement(iterator, loopDepth);
     }
