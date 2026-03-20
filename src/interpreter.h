@@ -44,7 +44,7 @@ namespace interpret
         std::expected<std::any, Error> get(const tokens::Token& name);
         std::expected<std::any, Error> assign(const tokens::Token& name, std::any&& value);
 
-        std::shared_ptr<Environment> closureClone(std::shared_ptr<Environment> self) { return (enclosing) ? std::make_shared<Environment>(symbols, enclosing) : self; }
+        std::shared_ptr<Environment> closureClone(std::shared_ptr<Environment> self) { return (enclosing) ? std::make_shared<Environment>(symbols, enclosing->closureClone(enclosing)) : self; }
 
         std::unordered_map<std::string, std::any> symbols;
         std::shared_ptr<Environment> enclosing;
@@ -86,10 +86,12 @@ namespace interpret
     };
 
     class InterpreterFunction;
+    class InterpreterClass;
 
     class Interpreter : public ast::Visitor
     {
         friend class InterpreterFunction;
+        friend class InterpreterClass;
 
         public:
         Interpreter(ErrorHandler& setErrorHandler);
@@ -111,6 +113,8 @@ namespace interpret
         std::any visitAssignment(ast::Assignment& expression) override;
         std::any visitLogical(ast::Logical& expression) override;
         std::any visitCall(ast::Call& expression) override;
+        std::any visitGet(ast::Get& expression) override;
+        std::any visitSet(ast::Set& expression) override;
 
         void interpret(std::vector<std::unique_ptr<ast::Statement>>& statements);
         void execute(ast::Statement& statement);
@@ -124,6 +128,7 @@ namespace interpret
         std::any visitContinueStatement(ast::ContinueStatement& statement) override;
         std::any visitFunctionStatement(ast::FunctionStatement& statement) override;
         std::any visitReturnStatement(ast::ReturnStatement& statement) override;
+        std::any visitClassStatement(ast::ClassStatement& statement) override;
 
         void reportError(const Error& error) { errorHandler.report(error); }
 

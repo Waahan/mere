@@ -5,7 +5,7 @@
 namespace {
     bool isAlphaish(char character)
     {
-        return character >= 'A' && character <= 'z';
+        return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || character == '_';
     }
 
     bool isDigit(char character)
@@ -15,13 +15,12 @@ namespace {
 
     bool isNameCharacter(char character)
     {
-        return isAlphaish(character) || isDigit(character);
+        return isAlphaish(character) || (character >= '0' && character <= '9');
     }
 
     tokens::Token parseName(std::istream& stream, tokens::LineType& line, char currentCharacter)
     {
-        const static std::unordered_map<std::string, tokens::TokenType> keywords{{"class", tokens::TokenType::Class},
-            {"this", tokens::TokenType::This}, {"func", tokens::TokenType::Func},
+        const static std::unordered_map<std::string, tokens::TokenType> keywords{{"class", tokens::TokenType::Class}, {"func", tokens::TokenType::Func},
             {"return", tokens::TokenType::Return}, {"true", tokens::TokenType::True},
             {"false", tokens::TokenType::False}, {"and", tokens::TokenType::And},
             {"or", tokens::TokenType::Or}, {"if", tokens::TokenType::If},

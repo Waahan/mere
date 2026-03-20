@@ -3,6 +3,113 @@
 #include <print>
 #include <limits>
 #include <chrono>
+#include <optional>
+
+class InterpreterInstance
+{
+    public:
+    InterpreterInstance(std::shared_ptr<interpret::InterpreterClass> setInstanceClass) : instanceClass{setInstanceClass}, fields{} {}
+
+    InterpreterInstance(const InterpreterInstance& copyFrom) = delete;
+    InterpreterInstance& operator=(const InterpreterInstance& copyFrom) = delete;
+
+    InterpreterInstance(InterpreterInstance&& moveFrom) = default;
+    InterpreterInstance& operator=(InterpreterInstance&& moveFrom) = default;
+
+    ~InterpreterInstance() = default;
+
+    void setMethods(std::unordered_map<std::string, std::shared_ptr<interpret::Callable>>&& setMethods) { methods = std::move(setMethods); }
+
+    std::string toString();
+    std::any get(const std::string& name);
+    std::any set(const std::string& name, std::any&& value);
+
+    std::optional<std::reference_wrapper<std::shared_ptr<interpret::Callable>>> findMethod(std::string name)
+    {
+        if(methods.contains(name))
+            return methods[name];
+
+        return {};
+    }
+
+    private:
+    std::shared_ptr<interpret::InterpreterClass> instanceClass;
+    std::unordered_map<std::string, std::any> fields;
+    std::unordered_map<std::string, std::shared_ptr<interpret::Callable>> methods;
+};
+
+class interpret::InterpreterClass : public interpret::Callable
+{
+    public:
+    InterpreterClass(std::string setName, std::vector<std::unique_ptr<ast::FunctionStatement>>&& setMethods) : name{setName}, methods{std::move(setMethods)} {}
+
+    InterpreterClass(const InterpreterClass& copyFrom) = delete;
+    InterpreterClass& operator=(const InterpreterClass& copyFrom) = delete;
+
+    InterpreterClass(InterpreterClass&& moveFrom) = default;
+    InterpreterClass& operator=(InterpreterClass&& moveFrom) = default;
+
+    ~InterpreterClass() override = default;
+
+    void setSelf(std::weak_ptr<InterpreterClass> setSelf)
+    {
+        self = setSelf;
+    }
+
+    std::any call(interpret::Interpreter& interpreter, std::vector<std::any>&) override;
+
+    std::optional<std::reference_wrapper<std::unique_ptr<ast::FunctionStatement>>> findMethod(std::string name)
+    {
+        for(std::unique_ptr<ast::FunctionStatement>& method : methods)
+        {
+            if(std::get<std::string>(method->name.data) == name)
+                return method;
+        }
+
+        return {};
+    }
+
+    unsigned int arity() override
+    {
+        std::optional<std::reference_wrapper<std::unique_ptr<ast::FunctionStatement>>> init = findMethod("init");
+
+        if(init.has_value())
+            return init.value().get()->parameters.size();
+
+        return 0;
+    }
+
+    std::string toString() override { return std::format("<class {}>", name); }
+    std::string getName() { return name; }
+
+    private:
+    std::weak_ptr<InterpreterClass> self;
+    std::string name;
+    std::vector<std::unique_ptr<ast::FunctionStatement>> methods;
+};
+
+std::string InterpreterInstance::toString()
+{
+    return std::format("<{} instance>", instanceClass->getName());
+}
+
+std::any InterpreterInstance::get(const std::string& name)
+{
+    if(fields.contains(name))
+        return fields[name];
+
+    if(methods.contains(name))
+        return methods[name];
+
+    return std::any{};
+}
+
+std::any InterpreterInstance::set(const std::string& name, std::any&& value)
+{
+    fields[name] = value;
+
+    return value;
+}
 
 namespace
 {
@@ -56,6 +163,8 @@ namespace
             return "string";
         else if(std::any_cast<std::shared_ptr<interpret::Callable>>(&value))
             return "function";
+        else if(std::any_cast<std::shared_ptr<InterpreterInstance>>(&value))
+            return "class instance";
 
         return "Unknown type";
     }
@@ -72,6 +181,8 @@ namespace
             return *str;
         else if(const std::shared_ptr<interpret::Callable>* function = std::any_cast<std::shared_ptr<interpret::Callable>>(&value))
             return (*function)->toString();
+        else if(const std::shared_ptr<InterpreterInstance>* instance = std::any_cast<std::shared_ptr<InterpreterInstance>>(&value))
+            return (*instance)->toString();
 
         return "Unknown type";
     }
@@ -125,6 +236,25 @@ class interpret::InterpreterFunction : public interpret::Callable
     std::shared_ptr<std::vector<std::unique_ptr<ast::Statement>>> body;
     std::shared_ptr<interpret::Environment> closure;
 };
+
+std::any interpret::InterpreterClass::call(interpret::Interpreter& interpreter, std::vector<std::any>& constructorArguments)
+{
+    std::shared_ptr<InterpreterInstance> newInstance = std::make_shared<InterpreterInstance>(self.lock());
+    std::shared_ptr<interpret::Environment> instanceScope = std::make_shared<interpret::Environment>(interpreter.symbols->closureClone(interpreter.symbols));
+    instanceScope->define("this", newInstance);
+
+    std::unordered_map<std::string, std::shared_ptr<interpret::Callable>> instanceMethods{};
+    for(std::unique_ptr<ast::FunctionStatement>& method : methods)
+        instanceMethods[std::get<std::string>(method->name.data)] = std::make_shared<interpret::InterpreterFunction>(*method, instanceScope);
+
+    newInstance->setMethods(std::move(instanceMethods));
+
+    std::optional<std::reference_wrapper<std::shared_ptr<interpret::Callable>>> init = newInstance->findMethod("init");
+    if(init.has_value())
+        init.value().get()->call(interpreter, constructorArguments);
+
+    return newInstance;
+}
 
 std::expected<void, interpret::Error> interpret::Environment::define(const tokens::Token& name, std::any&& value)
 {
@@ -324,6 +454,29 @@ std::any interpret::Interpreter::visitCall(ast::Call& expression)
     return std::any{};
 }
 
+std::any interpret::Interpreter::visitGet(ast::Get& expression)
+{
+    std::any object = evaluate(*expression.object);
+    if(std::shared_ptr<InterpreterInstance>* instance = std::any_cast<std::shared_ptr<InterpreterInstance>>(&object))
+        return (*instance)->get(std::get<std::string>(expression.name.data));
+
+    errorHandler.report(interpret::Error{expression.name, "only instances have properties"});
+
+    return std::any{};
+}
+
+std::any interpret::Interpreter::visitSet(ast::Set& expression)
+{
+    std::any object = evaluate(*expression.object);
+
+    if(std::shared_ptr<InterpreterInstance>* instance = std::any_cast<std::shared_ptr<InterpreterInstance>>(&object))
+        return (*instance)->set(std::get<std::string>(expression.name.data), evaluate(*expression.value));
+
+    errorHandler.report(interpret::Error{expression.name, "only instances have fields"});
+
+    return std::any{};
+}
+
 void interpret::Interpreter::interpret(std::vector<std::unique_ptr<ast::Statement>>& statements)
 {
     for(std::unique_ptr<ast::Statement>& statement : statements)
@@ -433,6 +586,21 @@ std::any interpret::Interpreter::visitFunctionStatement(ast::FunctionStatement& 
 std::any interpret::Interpreter::visitReturnStatement(ast::ReturnStatement& statement)
 {
     throw Return{(statement.value) ? evaluate(*statement.value) : std::any{}};
+
+    return std::any{};
+}
+
+std::any interpret::Interpreter::visitClassStatement(ast::ClassStatement& statement)
+{
+    std::expected<void, interpret::Error> result = symbols->define(statement.name, std::shared_ptr<interpret::Callable>(nullptr));
+
+    if(!result.has_value())
+        errorHandler.report(result.error());
+
+    std::shared_ptr<InterpreterClass> newClass = std::make_shared<InterpreterClass>(std::get<std::string>(statement.name.data), std::move(statement.methods));
+    newClass->setSelf(newClass);
+
+    symbols->assign(statement.name, std::shared_ptr<interpret::Callable>{std::move(newClass)});
 
     return std::any{};
 }

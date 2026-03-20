@@ -16,6 +16,8 @@ namespace ast
     struct Assignment;
     struct Logical;
     struct Call;
+    struct Get;
+    struct Set;
 
     struct ExpressionStatement;
     struct PrintStatement;
@@ -27,6 +29,7 @@ namespace ast
     struct ContinueStatement;
     struct FunctionStatement;
     struct ReturnStatement;
+    struct ClassStatement;
 
     class Visitor
     {
@@ -41,6 +44,8 @@ namespace ast
         virtual std::any visitAssignment(Assignment&) =0;
         virtual std::any visitLogical(Logical&) =0;
         virtual std::any visitCall(Call&) =0;
+        virtual std::any visitGet(Get&) =0;
+        virtual std::any visitSet(Set&) =0;
 
         virtual std::any visitExpressionStatement(ExpressionStatement&) =0;
         virtual std::any visitPrintStatement(PrintStatement&) =0;
@@ -52,6 +57,7 @@ namespace ast
         virtual std::any visitContinueStatement(ContinueStatement&) =0;
         virtual std::any visitFunctionStatement(FunctionStatement&) =0;
         virtual std::any visitReturnStatement(ReturnStatement&) =0;
+        virtual std::any visitClassStatement(ClassStatement&) =0;
     };
 
     struct Node
@@ -224,6 +230,44 @@ namespace ast
         std::unique_ptr<Expression> callee;
         tokens::Token bracket;
         std::vector<std::unique_ptr<Expression>> arguments;
+    };
+
+    struct Get : public Expression
+    {
+        public:
+        Get(std::unique_ptr<Expression>&& setObject, tokens::Token&& setName) : object{std::move(setObject)}, name{std::move(setName)} {}
+
+        Get(const Get& copyFrom) = delete;
+        Get& operator=(const Get& copyFrom) = delete;
+
+        Get(Get&& moveFrom) = default;
+        Get& operator=(Get&& moveFrom) = default;
+
+        ~Get() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitGet(*this); }
+
+        std::unique_ptr<Expression> object;
+        tokens::Token name;
+    };
+
+    struct Set : public Expression
+    {
+        Set(std::unique_ptr<Expression>&& setObject, tokens::Token&& setName, std::unique_ptr<Expression>&& setValue) : object{std::move(setObject)}, name{std::move(setName)}, value{std::move(setValue)} {}
+
+        Set(const Set& copyFrom) = delete;
+        Set& operator=(const Set& copyFrom) = delete;
+
+        Set(Set&& moveFrom) = default;
+        Set& operator=(Set&& moveFrom) = default;
+
+        ~Set() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitSet(*this); }
+
+        std::unique_ptr<Expression> object;
+        tokens::Token name;
+        std::unique_ptr<Expression> value;
     };
 
     struct ExpressionStatement : public Statement
@@ -407,5 +451,24 @@ namespace ast
 
         tokens::Token name;
         std::unique_ptr<Expression> value;
+    };
+
+    struct ClassStatement : public Statement
+    {
+        public:
+        ClassStatement(tokens::Token&& setName, std::vector<std::unique_ptr<FunctionStatement>>&& setMethods) : name{std::move(setName)}, methods{std::move(setMethods)} {}
+
+        ClassStatement(const ClassStatement& copyFrom) = delete;
+        ClassStatement& operator=(const ClassStatement& copyFrom) = delete;
+
+        ClassStatement(ClassStatement&& moveFrom) = default;
+        ClassStatement& operator=(ClassStatement&& moveFrom) = default;
+
+        ~ClassStatement() override = default;
+
+        std::any accept(Visitor& visitor) override { return visitor.visitClassStatement(*this); }
+
+        tokens::Token name;
+        std::vector<std::unique_ptr<FunctionStatement>> methods;
     };
 } // ast

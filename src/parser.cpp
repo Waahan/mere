@@ -103,6 +103,13 @@ namespace
         {
             if(consumeIf(iterator, {tokens::TokenType::LeftBracket}))
                 expression = finishCall(iterator, std::move(expression));
+            else if(consumeIf(iterator, {tokens::TokenType::Dot}))
+            {
+                if(iterator.tryGetCurrentToken().type != tokens::TokenType::Identifier)
+                    throw parser::Error{iterator.consumeToken().value(), "expected property name after '.'"};
+
+                expression = std::make_unique<ast::Get>(std::move(expression), iterator.consumeToken().value());
+            }
             else
                 break;
         }
@@ -224,6 +231,8 @@ namespace
 
             if(ast::Variable* variableExpression = dynamic_cast<ast::Variable*>(expression.get()))
                 return std::make_unique<ast::Assignment>(variableExpression->name, std::move(value));
+            else if(ast::Get* setExpression = dynamic_cast<ast::Get*>(expression.get()))
+                return std::make_unique<ast::Set>(std::move(setExpression->object), std::move(setExpression->name), std::move(value));
 
             throw parser::Error{equalToken, "invalid assignment target"};
         }
@@ -434,7 +443,7 @@ namespace
         return std::make_unique<ast::VariableStatement>(std::move(name), std::move(expression));
     }
 
-    std::unique_ptr<ast::Statement> functionDeclaration(lexer::Tokenizer& iterator)
+    std::unique_ptr<ast::FunctionStatement> functionDeclaration(lexer::Tokenizer& iterator)
     {
         tokens::Token name = iterator.tryConsumeToken();
         if(name.type != tokens::TokenType::Identifier)
@@ -460,12 +469,31 @@ namespace
         return std::make_unique<ast::FunctionStatement>(std::move(name), std::move(parameters), std::make_shared<std::vector<std::unique_ptr<ast::Statement>>>(blockStatement(iterator, 0)));
     }
 
+    std::unique_ptr<ast::Statement> classDeclaration(lexer::Tokenizer& iterator)
+    {
+        tokens::Token name = iterator.tryConsumeToken();
+        if(name.type != tokens::TokenType::Identifier)
+            throw parser::Error{name, "expected identifier after class"};
+
+        expectTokenType(iterator, tokens::TokenType::LeftBrace, "expected '{' before class body");
+
+        std::vector<std::unique_ptr<ast::FunctionStatement>> methods;
+        while(!is(iterator.tryGetCurrentToken(), {tokens::TokenType::RightBrace, tokens::TokenType::EndOfFile}))
+            methods.push_back(functionDeclaration(iterator));
+
+        expectTokenType(iterator, tokens::TokenType::RightBrace, "expected '}' after class body");
+
+        return std::make_unique<ast::ClassStatement>(std::move(name), std::move(methods));
+     }
+
     std::unique_ptr<ast::Statement> declaration(lexer::Tokenizer& iterator, unsigned int loopDepth)
     {
         if(consumeIf(iterator, {tokens::TokenType::Let}))
             return variableDeclaration(iterator);
         else if(consumeIf(iterator, {tokens::TokenType::Func}))
             return functionDeclaration(iterator);
+        else if(consumeIf(iterator, {tokens::TokenType::Class}))
+            return classDeclaration(iterator);
 
         return statement(iterator, loopDepth);
     }
