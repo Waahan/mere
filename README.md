@@ -12,3 +12,16 @@ cd build
 cmake -DCMAKE_BUILD_TYPE=Release ..
 cmake --build .
 ```
+
+## Design Goals
+
+* Reference counting memory managment to avoid garbage collector stalls
+* Optimization favouring longer running code
+* Static typing with optional dynamic typing support with dyn type
+* Precompiling to bytecode then run a bytecode vm interpreter/maybe a JIT compiler later on
+* Kotlin like syntax
+* Some of rust features for program behavior(i. e. integer overflow warning) while avoiding borrow checker issues with reference counting
+* Rust like error handling
+* Nonprototype C++/java classes
+* Easy native binding interface
+* Inspiration from Kotlin, Rust and Swift

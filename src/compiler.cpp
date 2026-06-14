@@ -1,0 +1,243 @@
+#include "compiler.h"
+
+#include <functional>
+#include <charconv>
+
+namespace
+{
+    void errorAt(std::string_view message, uint32_t line)
+    {
+        std::println(std::cerr, "Error {} on line {}", message, line);
+    }
+
+    enum class Precedence : uint8_t
+    {
+        None,
+        Assignment,  // =
+        Or,          // or
+        And,         // and
+        Equality,    // == !=
+        Comparison,  // < > <= >=
+        Term,        // + -
+        Factor,      // * /
+        Unary,       // ! -
+        Call,        // . ()
+        Primary,
+
+        Max // Only for array type operations
+    };
+
+    struct ParseRule
+    {
+        std::function<void()> prefix;
+        std::function<void()> infix;
+        Precedence precedence;
+    };
+
+    class Parser
+    {
+        public:
+        Parser(Scanner&& setScanner, Chunk& setChunk) : scanner{std::move(setScanner)}, chunk{setChunk}
+        {
+            rules[static_cast<size_t>(TokenType::LeftBracket)]  = ParseRule{std::bind_front(&Parser::grouping, this), std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::RightBracket)] = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::LeftBrace)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::RightBrace)]   = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Comma)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Dot)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Minus)]        = ParseRule{std::bind_front(&Parser::unary, this),    std::bind_front(&Parser::binary, this), Precedence::Term};
+            rules[static_cast<size_t>(TokenType::Plus)]         = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Term};
+            rules[static_cast<size_t>(TokenType::Semicolon)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Slash)]        = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Factor};
+            rules[static_cast<size_t>(TokenType::Star)]         = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Factor};
+            rules[static_cast<size_t>(TokenType::Bang)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::BangEqual)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Equal)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::EqualEqual)]   = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Greater)]      = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::GreaterEqual)] = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Less)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::LessEqual)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Identifier)]   = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::String)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Number)]       = ParseRule{std::bind_front(&Parser::number, this),   std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::And)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Class)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Else)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::False)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::For)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Fun)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::If)]           = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Null)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Or)]           = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Print)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Return)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Super)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::This)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::True)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Let)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::While)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::EndOfFile)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+        }
+
+        Parser(const Parser& copyFrom) = delete;
+        Parser& operator=(const Parser& copyFrom) = delete;
+
+        Parser(Parser&& moveFrom) = default;
+        Parser& operator=(Parser&& moveFrom) = default;
+
+        ~Parser() = default;
+
+        void advance()
+        {
+            previous = current;
+
+            while(true)
+            {
+                std::expected<Token, ScannerError> possibleToken = scanner.nextToken();
+
+                if(possibleToken.has_value())
+                {
+                    current = std::move(*possibleToken);
+                    break;
+                }
+
+                errorAt(possibleToken.error().message, possibleToken.error().line);
+            }
+        }
+
+        void expect(TokenType type, std::string_view message)
+        {
+            if(current.type == type)
+            {
+                advance();
+                return;
+            }
+
+            errorAt(message, current.line);
+        }
+
+        void emitByte(uint8_t byte)
+        {
+            chunk.writeCode(byte, previous.line);
+        }
+
+        void emitByte(Opcode byte)
+        {
+            emitByte(static_cast<uint8_t>(byte));
+        }
+
+        ParseRule* getRule(TokenType type)
+        {
+            debug_assert(static_cast<size_t>(type) < static_cast<size_t>(TokenType::Max), std::format("Invalid token type of '{}' passed", static_cast<int>(type)));
+
+            return &rules[static_cast<size_t>(type)];
+        }
+
+        void parsePrecedence(Precedence precedence)
+        {
+            advance();
+            std::function<void()> prefixRule = getRule(previous.type)->prefix;
+            if(!prefixRule)
+            {
+                errorAt("Expected expression", previous.line);
+                return;
+            }
+
+            prefixRule();
+
+            while(precedence <= getRule(current.type)->precedence)
+            {
+                advance();
+                std::function<void()> infixRule = getRule(previous.type)->infix;
+
+                debug_assert(infixRule, "Expected getRule to return valid infix function");
+
+                infixRule();
+            }
+        }
+
+        void number()
+        {
+            ValueType value;
+            std::from_chars(previous.string.data(), previous.string.data() + previous.string.size(), value);
+
+            if(chunk.getConstants().size() > 16777215)
+            {
+                errorAt("To many constants", previous.line);
+                return;
+            }
+
+            chunk.writeConstant(value, previous.line);
+        }
+
+        void grouping()
+        {
+            expression();
+            expect(TokenType::RightBracket, "Expect closing ')'");
+        }
+
+        void unary()
+        {
+            TokenType operation = previous.type;
+            parsePrecedence(Precedence::Unary);
+
+            switch(operation)
+            {
+                case TokenType::Minus: emitByte(Opcode::NEGATE); break;
+                default: debug_assert(true, std::format("Operator '{}' shouldn't be able to be passed to unary", tokenTypeToString(operation))); return;
+            }
+        }
+
+        void binary()
+        {
+            TokenType operation = previous.type;
+            ParseRule* rule = getRule(operation);
+
+            debug_assert(static_cast<uint8_t>(rule->precedence) + 1 < static_cast<uint8_t>(Precedence::Max), "Rule precedence + 1 should be valid precedence");
+
+            parsePrecedence(static_cast<Precedence>(static_cast<uint8_t>(rule->precedence) + 1));
+
+            switch(operation)
+            {
+                case TokenType::Plus:  emitByte(Opcode::ADD); break;
+                case TokenType::Minus: emitByte(Opcode::SUBTRACT); break;
+                case TokenType::Star:  emitByte(Opcode::MULTIPLY); break;
+                case TokenType::Slash: emitByte(Opcode::DIVIDE); break;
+                default: debug_assert(true, std::format("Operator '{}' shouldn't be able to be passed to binary", tokenTypeToString(operation))); return;
+            }
+        }
+
+        void expression()
+        {
+            parsePrecedence(Precedence::Assignment);
+        }
+
+        void compile()
+        {
+            advance();
+            expression();
+            emitByte(Opcode::RETURN);
+            expect(TokenType::EndOfFile, "Expect end of expression");
+        }
+
+        private:
+        Scanner scanner;
+        Token current;
+        Token previous;
+
+        ParseRule rules[static_cast<size_t>(TokenType::Max)];
+
+        Chunk& chunk;
+    };
+}
+
+Chunk compile(Scanner&& scanner)
+{
+    Chunk chunk;
+
+    Parser parser{std::move(scanner), chunk};
+    parser.compile();
+
+    return chunk;
+}

@@ -1,64 +1,27 @@
-#include <iostream>
-#include <print>
 #include <fstream>
 #include <sstream>
-#include <cstring>
 
-#include "lexer.h"
-#include "ast_nodes.h"
-#include "parser.h"
-#include "interpreter.h"
+#include "scanner.h"
+#include "compiler.h"
+#include "disassembler.h"
+#include "vm.h"
 
 namespace
 {
-    class ErrorHandler : public parser::ErrorHandler, public interpret::ErrorHandler
+    void interpretString(std::string&& program)
     {
-        public:
-        ErrorHandler() = default;
+        Scanner scanner{std::move(program)};
+        std::println("=== Tokenization ===");
+        outputTokens(scanner);
 
-        ErrorHandler(const ErrorHandler& copyFrom) = delete;
-        ErrorHandler& operator=(const ErrorHandler& copyFrom) = delete;
+        Chunk chunk = compile(std::move(scanner));
+        disassembleChunk(chunk, "Bytecode");
 
-        ErrorHandler(ErrorHandler&& moveFrom) = default;
-        ErrorHandler& operator=(ErrorHandler&& moveFrom) = default;
-
-        ~ErrorHandler() override = default;
-
-        void report(const parser::Error& error) override
-        {
-            std::println(std::cerr, "Error: {}, token: {}, on line: {}", error.message, error.token.type, error.token.line);
-        }
-
-        void report(const lexer::Error& error) override
-        {
-            std::println(std::cerr, "Error: {} on line: {}", error.message, error.line);
-        }
-
-        void report(const interpret::Error& error) override
-        {
-            throw std::runtime_error{std::format("Runtime error: {} on line: {}", error.message, error.token.line)};
-        }
-    };
-
-    void evaluateString(std::istream& iterator)
-    {
-        static ErrorHandler errorHandler{};
-        static interpret::Interpreter interpreter{errorHandler};
-        lexer::Tokenizer iter{iterator};
-
-        std::vector<std::unique_ptr<ast::Statement>> expression = parser::parse(iter, errorHandler);
-
-        try
-        {
-            interpreter.interpret(expression);
-        }
-        catch(std::runtime_error& error)
-        {
-            std::println(std::cerr, "{}", error.what());
-        }
+        VM vm;
+        vm.interpret(std::move(chunk));
     }
 
-    void runFile(const char* fileName)
+    std::string getStringFromFile(const char* fileName)
     {
         std::ifstream file{fileName, std::ios::in};
 
@@ -68,26 +31,28 @@ namespace
             std::exit(66);
         }
 
-        evaluateString(file);
+        std::ostringstream intermediate;
+        intermediate << file.rdbuf();
+
+        return intermediate.str();
     }
 
     void readEvaluatePrintLoop()
     {
-        std::string line;
-
         while(true)
         {
+            std::string line;
+
             std::print("> ");
             std::getline(std::cin, line);
 
             if (line == "exit")
                 return;
 
-            std::istringstream stream{line};
-            evaluateString(stream);
+            interpretString(std::move(line));
         }
     }
-} //namespace
+}
 
 int main(int numberOfArguments, char** arguments)
 {
@@ -98,7 +63,7 @@ int main(int numberOfArguments, char** arguments)
         return 64;
     }
     else if(numberOfArguments == 2)
-        runFile(arguments[1]);
+        interpretString(getStringFromFile(arguments[1]));
     else
         readEvaluatePrintLoop();
 

@@ -1,0 +1,106 @@
+#pragma once
+
+#include <stdint.h>
+
+#include "error.h"
+#include "vector.h"
+#include "value.h"
+#include "endian.h"
+
+enum class Opcode : uint8_t
+{
+    CONSTANT,
+    CONSTANT_LONG,
+    ADD,
+    SUBTRACT,
+    MULTIPLY,
+    DIVIDE,
+    NEGATE,
+    RETURN
+};
+
+struct LineChunk
+{
+    size_t offset;
+    uint32_t line;
+};
+
+class Chunk
+{
+    public:
+    Chunk() = default;
+
+    Chunk(const Chunk& copyFrom) = delete;
+    Chunk& operator=(const Chunk& copyFrom) = delete;
+
+    Chunk(Chunk&& moveFrom) = default;
+    Chunk& operator=(Chunk&& moveFrom) = default;
+
+    ~Chunk() = default;
+
+    void writeConstant(ValueType value, uint32_t line)
+    {
+        constants.push_back(value);
+
+        if(constants.size() <= 256)
+        {
+            writeCode(Opcode::CONSTANT, line);
+            writeCode(static_cast<uint8_t>(constants.size() - 1), line);
+        }
+        else
+        {
+            release_assert(constants.size() <= 16777216, "Error too many constants added to chunk, limit of 16777215");
+
+            writeCode(Opcode::CONSTANT_LONG, line);
+
+            uint8_t bytes[3];
+            uint24_to_bytes(constants.size() - 1, &bytes[0], endian);
+            writeCode(bytes[0], line);
+            writeCode(bytes[1], line);
+            writeCode(bytes[2], line);
+        }
+    }
+
+    void writeCode(uint8_t data, uint32_t line)
+    {
+        code.push_back(data);
+
+        if(lines.size() == 0)
+            lines.push_back(LineChunk{code.size() - 1, line});
+        else if(!(lines[currentLine].line == line))
+        {
+            lines.push_back(LineChunk{code.size() - 1, line});
+            currentLine++;
+        }
+        else
+            lines[currentLine].offset = code.size() - 1;
+    }
+
+    void writeCode(Opcode data, uint32_t line)
+    {
+        writeCode(static_cast<uint8_t>(data), line);
+    }
+
+    std::endian getEndian() const { return endian; }
+    const Vector<uint8_t>& getCode() const { return code; }
+    Vector<uint8_t>& getCode() { return code; }
+    const Vector<ValueType>& getConstants() const { return constants; }
+    uint32_t getLine(size_t offset) const
+    {
+        for(size_t lineIndex = 0; lineIndex < lines.size(); lineIndex++)
+        {
+            if(offset <= lines[lineIndex].offset)
+                return lines[lineIndex].line;
+        }
+
+        return 0;
+    }
+
+    private:
+    std::endian endian = std::endian::native;
+    Vector<ValueType> constants;
+    Vector<uint8_t> code;
+
+    size_t currentLine = 0;
+    Vector<LineChunk> lines;
+};
