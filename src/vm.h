@@ -13,7 +13,7 @@ class StaticStack
     public:
     StaticStack() : stackTop{stack} {}
 
-    void push(ValueType value)
+    void push(Value value)
     {
         debug_assert(size() < STACK_MAX, "Stack overflow");
 
@@ -21,7 +21,7 @@ class StaticStack
         stackTop++;
     }
 
-    ValueType pop()
+    Value pop()
     {
         debug_assert(size() > 0, "Stack underflow");
 
@@ -29,19 +29,26 @@ class StaticStack
         return *stackTop;
     }
 
+    Value peek(size_t distance)
+    {
+        debug_assert((-1 - distance) >= -size(), "Can't peek past end of array");
+
+        return stackTop[-1 - distance];
+    }
+
     void reset() { stackTop = stack; }
 
-    ValueType* begin() { return stack; }
-    ValueType* top() { return stackTop; }
-    ValueType* end() { return stackTop; }
+    Value* begin() { return stack; }
+    Value* top() { return stackTop; }
+    Value* end() { return stackTop; }
 
     size_t size() const { return stackTop - stack; }
 
     static constexpr const size_t STACK_MAX = 256;
 
     private:
-    ValueType stack[STACK_MAX];
-    ValueType* stackTop;
+    Value stack[STACK_MAX];
+    Value* stackTop;
 };
 
 class VM
@@ -55,13 +62,49 @@ class VM
     VM(VM&& moveFrom) = default;
     VM& operator=(VM&& moveFrom) = default;
 
-    ~VM() = default;
+    ~VM()
+    {
+        Object* currentObject = firstObject;
+        while(currentObject)
+        {
+            Object* nextObject = currentObject->next;
+            freeObject(currentObject);
+            currentObject = nextObject;
+        }
+    }
 
     InterpretResult interpret(Chunk&& newChunk);
 
     private:
+    void runtimeError(std::string errorMessage, uint8_t* instructionPointer);
     InterpretResult run();
+
+    ObjectString* getVariableName(uint8_t* instructionPointer)
+    {
+        debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand for OP_DEFINE_GLOBAL");
+        uint8_t globalNameIndex = *instructionPointer;
+
+        debug_assert(globalNameIndex < currentChunk.getConstants().size(), "Constant index not in constant pool");
+
+        Value variableName = currentChunk.getConstants()[globalNameIndex];
+
+        debug_assert(variableName.isString(), "Variable name must be a string");
+
+        return internString(variableName.asString()).asString();
+    }
 
     Chunk currentChunk;
     StaticStack stack;
+
+    unordered_map<ObjectString, Value> globalVariables;
+
+    unordered_map<ObjectString, ObjectString*> stringsTable;
+    Value internString(ObjectString* newString);
+
+    Object* firstObject = nullptr;
+    void registerObject(Object* newObject)
+    {
+        newObject->next = firstObject;
+        firstObject = newObject;
+    }
 };

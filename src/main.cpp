@@ -17,7 +17,7 @@ namespace
         Chunk chunk = compile(std::move(scanner));
         disassembleChunk(chunk, "Bytecode");
 
-        VM vm;
+        static VM vm;
         vm.interpret(std::move(chunk));
     }
 

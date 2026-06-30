@@ -54,6 +54,45 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
         case Opcode::CONSTANT_LONG:
             return constantInstruction("OP_CONSTANT_LONG", chunk, offset, true);
 
+        case Opcode::CONSTANT_NULL:
+            return simpleInstruction("OP_NULL", offset);
+
+        case Opcode::CONSTANT_TRUE:
+            return simpleInstruction("OP_TRUE", offset);
+
+        case Opcode::CONSTANT_FALSE:
+            return simpleInstruction("OP_FALSE", offset);
+
+        case Opcode::POP:
+            return simpleInstruction("OP_POP", offset);
+
+        case Opcode::DEFINE_GLOBAL:
+            return constantInstruction("OP_DEFINE_GLOBAL", chunk, offset, false);
+
+        case Opcode::GET_GLOBAL:
+            return constantInstruction("OP_GET_GLOBAL", chunk, offset, false);
+
+        case Opcode::SET_GLOBAL:
+            return constantInstruction("OP_SET_GLOBAL", chunk, offset, false);
+
+        case Opcode::EQUAL:
+            return simpleInstruction("OP_EQUAL", offset);
+
+        case Opcode::NOT_EQUAL:
+            return simpleInstruction("OP_NOT_EQUAL", offset);
+
+        case Opcode::GREATER:
+            return simpleInstruction("OP_GREATER", offset);
+
+        case Opcode::GREATER_EQUAL:
+            return simpleInstruction("OP_GREATER_EQUAL", offset);
+
+        case Opcode::LESS:
+            return simpleInstruction("OP_LESS", offset);
+
+        case Opcode::LESS_EQUAL:
+            return simpleInstruction("OP_LESS_EQUAL", offset);
+
         case Opcode::ADD:
             return simpleInstruction("OP_ADD", offset);
 
@@ -68,6 +107,12 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::NEGATE:
             return simpleInstruction("OP_NEGATE", offset);
+
+        case Opcode::NOT:
+            return simpleInstruction("OP_NOT", offset);
+
+        case Opcode::PRINT:
+            return simpleInstruction("OP_PRINT", offset);
 
         case Opcode::RETURN:
             return simpleInstruction("OP_RETURN", offset);
