@@ -25,11 +25,24 @@ namespace
         else
             constantIndex = chunk.getCode()[offset + 1];
 
-
         if(constantIndex < chunk.getConstants().size())
             std::println("{:<16} {:4} '{}'", name, constantIndex, valueString(chunk.getConstants()[constantIndex]));
         else
             std::println("error constant index '{}' is outside the constant pool range 0..{}", constantIndex, chunk.getConstants().size());
+
+        return offset + 2;
+    }
+
+    size_t byteInstruction(std::string_view name, const Chunk& chunk, size_t offset)
+    {
+        if(offset + 1 >= chunk.getCode().size())
+        {
+            std::println("error no index given");
+            return offset + 1;
+        }
+
+        uint8_t slot = chunk.getCode()[offset + 1];
+        std::println("{:<16} {:4}", name, slot);
 
         return offset + 2;
     }
@@ -74,6 +87,12 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::SET_GLOBAL:
             return constantInstruction("OP_SET_GLOBAL", chunk, offset, false);
+
+        case Opcode::GET_LOCAL:
+            return byteInstruction("OP_GET_LOCAL", chunk, offset);
+
+        case Opcode::SET_LOCAL:
+            return byteInstruction("OP_SET_LOCAL", chunk, offset);
 
         case Opcode::EQUAL:
             return simpleInstruction("OP_EQUAL", offset);

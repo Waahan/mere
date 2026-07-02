@@ -18,6 +18,8 @@ enum class Opcode : uint8_t
     DEFINE_GLOBAL,
     GET_GLOBAL,
     SET_GLOBAL,
+    GET_LOCAL,
+    SET_LOCAL,
     EQUAL,
     NOT_EQUAL,
     GREATER,
@@ -112,6 +114,7 @@ class Chunk
     const Vector<uint8_t>& getCode() const { return code; }
     Vector<uint8_t>& getCode() { return code; }
     const Vector<Value>& getConstants() const { return constants; }
+    Vector<Value>& getConstants() { return constants; }
     uint32_t getLine(size_t offset) const
     {
         for(size_t lineIndex = 0; lineIndex < lines.size(); lineIndex++)

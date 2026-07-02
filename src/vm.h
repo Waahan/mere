@@ -13,6 +13,12 @@ class StaticStack
     public:
     StaticStack() : stackTop{stack} {}
 
+    Value& operator[](size_t index)
+    {
+        debug_assert(index < STACK_MAX, "Index for stack out of range");
+        return stack[index];
+    }
+
     void push(Value value)
     {
         debug_assert(size() < STACK_MAX, "Stack overflow");
@@ -81,16 +87,18 @@ class VM
 
     ObjectString* getVariableName(uint8_t* instructionPointer)
     {
-        debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand for OP_DEFINE_GLOBAL");
+        debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand variable name index");
         uint8_t globalNameIndex = *instructionPointer;
 
         debug_assert(globalNameIndex < currentChunk.getConstants().size(), "Constant index not in constant pool");
 
-        Value variableName = currentChunk.getConstants()[globalNameIndex];
+        Value& variableName = currentChunk.getConstants()[globalNameIndex];
 
         debug_assert(variableName.isString(), "Variable name must be a string");
 
-        return internString(variableName.asString()).asString();
+        variableName = internString(variableName.asString());
+
+        return variableName.asString();
     }
 
     Chunk currentChunk;

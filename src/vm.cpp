@@ -50,6 +50,7 @@ InterpretResult VM::run()
 
     uint8_t* instructionPointer = currentChunk.getCode().begin();
 
+    //TODO move all checks into a seperate pass over a chunk to validate
     while(true)
     {
 #ifdef DEBUG_TRACE_EXECUTION
@@ -180,6 +181,31 @@ InterpretResult VM::run()
                 debug_assert(stack.size() > 0, "No value for OP_SET_GLOBAL on stack");
 
                 globalVariables[*variableName] = stack.peek(0);
+                break;
+            }
+
+            case Opcode::GET_LOCAL:
+            {
+                debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand for OP_LOCAL_GET");
+
+                uint8_t variableSlot = *instructionPointer++;
+
+                debug_assert(stack.size() < stack.STACK_MAX, "Stack overflow error when getting local variable");
+
+                stack.push(stack[variableSlot]);
+                break;
+            }
+
+            case Opcode::SET_LOCAL:
+            {
+                debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand for OP_LOCAL_SET");
+
+                uint8_t variableSlot = *instructionPointer++;
+
+                debug_assert(stack.size() > 0, "No operand to set local variable");
+                debug_assert(variableSlot < stack.size(), "Local variable slot out of range");
+
+                stack[variableSlot] = stack.peek(0);
                 break;
             }
 

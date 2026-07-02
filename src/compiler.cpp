@@ -44,6 +44,12 @@ namespace
         Precedence precedence;
     };
 
+    struct Local
+    {
+        std::string_view name;
+        int depth;
+    };
+
     class Parser
     {
         public:
@@ -207,19 +213,43 @@ namespace
             return index;
         }
 
+        int resolveLocal(std::string_view name)
+        {
+            for(int localIndex = localCount - 1; localIndex >= 0; localIndex--)
+            {
+                if(name == locals[localIndex].name)
+                    return localIndex;
+            }
+
+            return -1;
+        }
+
         void variable()
         {
-            size_t variableNameIndex = addStringConstant(previous.string);
+            Opcode getOpcode, setOpcode;
+            int variableIndex = resolveLocal(previous.string);
+
+            if(variableIndex != -1)
+            {
+                getOpcode = Opcode::GET_LOCAL;
+                setOpcode = Opcode::SET_LOCAL;
+            }
+            else
+            {
+                variableIndex = addStringConstant(previous.string);
+                getOpcode = Opcode::GET_GLOBAL;
+                setOpcode = Opcode::SET_GLOBAL;
+            }
 
             if(canAssign && match(TokenType::Equal))
             {
                 expression();
-                emitByte(Opcode::SET_GLOBAL);
+                emitByte(setOpcode);
             }
             else
-                emitByte(Opcode::GET_GLOBAL);
+                emitByte(getOpcode);
 
-            emitByte(variableNameIndex);
+            emitByte(variableIndex);
         }
 
         void string()
@@ -315,10 +345,40 @@ namespace
             emitByte(Opcode::POP);
         }
 
+        void blockStatement()
+        {
+            while(current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
+                declaration();
+
+            expect(TokenType::RightBrace, "Expect '}' after block");
+        }
+
+        void beginScope()
+        {
+            scopeDepth++;
+        }
+
+        void endScope()
+        {
+            scopeDepth--;
+
+            while(localCount > 0 && locals[localCount - 1].depth > scopeDepth)
+            {
+                emitByte(Opcode::POP); // TODO Special instruction for batch removal
+                localCount--;
+            }
+        }
+
         void statement()
         {
             if(match(TokenType::Print))
                 printStatement();
+            else if(match(TokenType::LeftBrace))
+            {
+                beginScope();
+                blockStatement();
+                endScope();
+            }
             else
                 expressionStatement();
         }
@@ -327,14 +387,32 @@ namespace
         {
             expect(TokenType::Identifier, errorMessage);
 
+            if(scopeDepth > 0)
+                return 0;
+
             debug_assert(chunk.getConstants().size() < 256, "Too many constants for global variable to work");
 
             return addStringConstant(previous.string);
         }
 
+        void addLocal(std::string_view name)
+        {
+            if(localCount == MAXIMUM_LOCAL_VARIABLES)
+            {
+                errorAt("Too many local variables in block", previous.line);
+                return;
+            }
+
+            Local& local = locals[localCount++];
+            local.name = name;
+            local.depth = scopeDepth;
+        }
+
         void variableDeclaration()
         {
             size_t globalIndex = parseVariable("Expect variable name");
+
+            std::string_view name = previous.string;
 
             if(match(TokenType::Equal))
                 expression();
@@ -343,8 +421,23 @@ namespace
 
             expect(TokenType::Semicolon, "Expected ';' after variable declaration");
 
-            emitByte(Opcode::DEFINE_GLOBAL);
-            emitByte(static_cast<uint8_t>(globalIndex));
+            for(int localIndex = localCount - 1; localIndex >= 0; localIndex--)
+            {
+                Local& local = locals[localIndex];
+                if(local.depth != -1 && local.depth < scopeDepth)
+                    break;
+
+                if(name == local.name)
+                    errorAt("Already a variable in scope by the same name", previous.line);
+            }
+
+            if(scopeDepth == 0)
+            {
+                emitByte(Opcode::DEFINE_GLOBAL);
+                emitByte(static_cast<uint8_t>(globalIndex));
+            }
+            else
+                addLocal(name);
         }
 
         void synchronize()
@@ -407,6 +500,11 @@ namespace
 
         unordered_map<Value, size_t> constantsMap;
         unordered_map<std::string_view, size_t> stringsMap;
+
+        static constexpr const size_t MAXIMUM_LOCAL_VARIABLES = 256;
+        Local locals[MAXIMUM_LOCAL_VARIABLES];
+        int localCount = 0;
+        int scopeDepth = 0;
 
         bool canAssign = false;
         bool panicMode = false;
