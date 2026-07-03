@@ -12,6 +12,7 @@ enum class TokenType : uint8_t
     LeftBrace, RightBrace,
     Comma, Dot, Minus, Plus,
     Semicolon, Slash, Star,
+    Colon, QuestionMark,
 
     Bang, BangEqual,
     Equal, EqualEqual,
@@ -24,7 +25,8 @@ enum class TokenType : uint8_t
     For, Fun, If, Null, Or,
     Print, Return, Super, This,
     True, Let, While, Break,
-    Continue,
+    Continue, Switch, Case,
+    Default,
 
     EndOfFile,
     Max // For working with arrays has to be last element
@@ -45,6 +47,8 @@ constexpr inline std::string tokenTypeToString(TokenType type)
         case TokenType::Semicolon: return "Semicolon";
         case TokenType::Slash: return "Slash";
         case TokenType::Star: return "Star";
+        case TokenType::Colon: return "Colon";
+        case TokenType::QuestionMark: return "QuestionMark";
         case TokenType::Bang: return "Bang";
         case TokenType::BangEqual: return "BangEqual";
         case TokenType::Equal: return "Equal";
@@ -74,6 +78,9 @@ constexpr inline std::string tokenTypeToString(TokenType type)
         case TokenType::While: return "While";
         case TokenType::Break: return "Break";
         case TokenType::Continue: return "Continue";
+        case TokenType::Switch: return "Switch";
+        case TokenType::Case: return "Case";
+        case TokenType::Default: return "Default";
         case TokenType::EndOfFile: return "EndOfFile";
         case TokenType::Max: return "Max";
     }

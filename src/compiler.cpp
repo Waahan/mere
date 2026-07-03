@@ -26,6 +26,7 @@ namespace
     {
         None,
         Assignment,  // =
+        Conditional, // ?
         Or,          // or
         And,         // and
         Equality,    // == !=
@@ -68,6 +69,8 @@ namespace
             rules[static_cast<size_t>(TokenType::Semicolon)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Slash)]        = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Factor};
             rules[static_cast<size_t>(TokenType::Star)]         = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Factor};
+            rules[static_cast<size_t>(TokenType::Colon)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::QuestionMark)] = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::ternary, this),Precedence::Conditional};
             rules[static_cast<size_t>(TokenType::Bang)]         = ParseRule{std::bind_front(&Parser::unary, this),    std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::BangEqual)]    = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Equality};
             rules[static_cast<size_t>(TokenType::Equal)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -95,6 +98,11 @@ namespace
             rules[static_cast<size_t>(TokenType::True)]         = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Let)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::While)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Break)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Continue)]     = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Switch)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Case)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Default)]      = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::EndOfFile)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
         }
 
@@ -281,6 +289,25 @@ namespace
             patchJump(endJump);
         }
 
+        void ternary()
+        {
+            size_t elseJump = emitJump(Opcode::JUMP_IF_FALSE);
+            emitByte(Opcode::POP);
+
+            parsePrecedence(Precedence::Conditional);
+
+            size_t endJump = emitJump(Opcode::JUMP);
+
+            patchJump(elseJump);
+            emitByte(Opcode::POP);
+
+            expect(TokenType::Colon, "Expect ':' for ternary operator");
+
+            parsePrecedence(Precedence::Assignment);
+
+            patchJump(endJump);
+        }
+
         void variable()
         {
             Opcode getOpcode, setOpcode;
@@ -435,6 +462,65 @@ namespace
                 patchJump(elseJump);
         }
 
+        void switchStatement()
+        {
+            expect(TokenType::LeftBracket, "Expect '(' after switch");
+            expression();
+            expect(TokenType::RightBracket, "Expect closing ')' after condition");
+
+            expect(TokenType::LeftBrace, "Expect '{' after switch condition");
+
+            Vector<size_t> elseJumps;
+            int thenJump = -1;
+
+            while(match(TokenType::Case))
+            {
+                if(thenJump != -1)
+                {
+                    patchJump(thenJump);
+                    emitByte(Opcode::POP);
+                }
+
+                emitByte(Opcode::GET_LOCAL);
+                emitByte(localCount);
+
+                expression();
+                expect(TokenType::Colon, "Expect ':' after case");
+
+                emitByte(Opcode::EQUAL);
+
+                thenJump = emitJump(Opcode::JUMP_IF_FALSE);
+                emitByte(Opcode::POP);
+                emitByte(Opcode::POP);
+
+                while(current.type != TokenType::Case && current.type != TokenType::Default && current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
+                    statement();
+
+                elseJumps.push_back(emitJump(Opcode::JUMP));
+            }
+
+            if(thenJump != -1)
+            {
+                patchJump(thenJump);
+                emitByte(Opcode::POP);
+            }
+
+            emitByte(Opcode::POP);
+
+            if(match(TokenType::Default))
+            {
+                expect(TokenType::Colon, "Expect ':' after default");
+
+                while(current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
+                    statement();
+            }
+
+            expect(TokenType::RightBrace, "Expect '}' after switch cases");
+
+            for(size_t elseJump : elseJumps)
+                patchJump(elseJump);
+        }
+
         void whileStatement()
         {
             const int outerLoopStart = currentLoopStart;
@@ -584,6 +670,8 @@ namespace
                 printStatement();
             else if(match(TokenType::If))
                 ifStatement();
+            else if(match(TokenType::Switch))
+                switchStatement();
             else if(match(TokenType::While))
                 whileStatement();
             else if(match(TokenType::For))

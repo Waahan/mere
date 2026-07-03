@@ -106,11 +106,13 @@ TokenType Scanner::identifierType()
             {
                 switch(name[1])
                 {
+                    case 'a': return checkKeyword(name, 2, "se", TokenType::Case);
                     case 'l': return checkKeyword(name, 2, "ass", TokenType::Class);
                     case 'o': return checkKeyword(name, 2, "ntinue", TokenType::Continue);
                 }
             }
             break;
+        case 'd': return checkKeyword(name, 1, "efault", TokenType::Default);
         case 'e': return checkKeyword(name, 1, "lse", TokenType::Else);
         case 'f':
             if(name.size() > 1)
@@ -129,7 +131,16 @@ TokenType Scanner::identifierType()
         case 'o': return checkKeyword(name, 1, "r", TokenType::Or);
         case 'p': return checkKeyword(name, 1, "rint", TokenType::Print);
         case 'r': return checkKeyword(name, 1, "eturn", TokenType::Return);
-        case 's': return checkKeyword(name, 1, "uper", TokenType::Super);
+        case 's':
+            if(name.size() > 1)
+            {
+                switch(name[1])
+                {
+                    case 'u': return checkKeyword(name, 2, "per", TokenType::Super);
+                    case 'w': return checkKeyword(name, 2, "itch", TokenType::Switch);
+                }
+            }
+            break;
         case 't':
             if(name.size() > 1)
             {
@@ -176,6 +187,8 @@ std::expected<Token, ScannerError> Scanner::nextToken()
         case '{': return makeToken(TokenType::LeftBrace);
         case '}': return makeToken(TokenType::RightBrace);
         case ';': return makeToken(TokenType::Semicolon);
+        case ':': return makeToken(TokenType::Colon);
+        case '?': return makeToken(TokenType::QuestionMark);
         case ',': return makeToken(TokenType::Comma);
         case '.':
             if(isNumerical(peek()))
