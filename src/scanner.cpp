@@ -100,7 +100,17 @@ TokenType Scanner::identifierType()
     switch(name[0])
     {
         case 'a': return checkKeyword(name, 1, "nd", TokenType::And);
-        case 'c': return checkKeyword(name, 1, "lass", TokenType::Class);
+        case 'b': return checkKeyword(name, 1, "reak", TokenType::Break);
+        case 'c':
+            if(name.size() > 1)
+            {
+                switch(name[1])
+                {
+                    case 'l': return checkKeyword(name, 2, "ass", TokenType::Class);
+                    case 'o': return checkKeyword(name, 2, "ntinue", TokenType::Continue);
+                }
+            }
+            break;
         case 'e': return checkKeyword(name, 1, "lse", TokenType::Else);
         case 'f':
             if(name.size() > 1)

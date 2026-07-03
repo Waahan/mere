@@ -381,6 +381,47 @@ InterpretResult VM::run()
                 stack.top()[-1] = Value{isFalsey(stack.top()[-1])};
                 break;
 
+            case Opcode::JUMP:
+            {
+                debug_assert(instructionPointer + 2 < currentChunk.getCode().end(), "No jump offset operand for OP_JUMP");
+
+                instructionPointer += 2;
+                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
+
+                debug_assert(instructionPointer + offset < currentChunk.getCode().end(), "Jump offset is out of range");
+
+                instructionPointer += offset;
+                break;
+            }
+
+            case Opcode::JUMP_IF_FALSE:
+            {
+                debug_assert(instructionPointer + 2 < currentChunk.getCode().end(), "No jump offset operand for OP_JUMP_IF_FALSE");
+
+                instructionPointer += 2;
+                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
+
+                debug_assert(instructionPointer + offset < currentChunk.getCode().end(), "Jump offset is out of range");
+                debug_assert(stack.size() > 0, "No expression for if statement");
+
+                if(isFalsey(stack.peek(0)))
+                    instructionPointer += offset;
+                break;
+            }
+
+            case Opcode::LOOP:
+            {
+                debug_assert(instructionPointer + 2 < currentChunk.getCode().end(), "No loop offset operand for OP_LOOP");
+
+                instructionPointer += 2;
+                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
+
+                debug_assert(instructionPointer - offset >= currentChunk.getCode().begin(), "Loop offset is out of range");
+
+                instructionPointer -= offset;
+                break;
+            }
+
             case Opcode::PRINT:
                 debug_assert(stack.size() > 0, "No operand for OP_PRINT");
 

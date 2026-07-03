@@ -32,6 +32,9 @@ enum class Opcode : uint8_t
     DIVIDE,
     NEGATE,
     NOT,
+    JUMP,
+    JUMP_IF_FALSE,
+    LOOP,
     PRINT,
     RETURN
 };

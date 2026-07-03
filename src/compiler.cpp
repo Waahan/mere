@@ -2,8 +2,10 @@
 
 #include <functional>
 #include <charconv>
+#include <limits>
 
 #include "unordered_map.h"
+#include "vector.h"
 
 template<>
 struct Hasher<std::string_view>
@@ -77,7 +79,7 @@ namespace
             rules[static_cast<size_t>(TokenType::Identifier)]   = ParseRule{std::bind_front(&Parser::variable, this), std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::String)]       = ParseRule{std::bind_front(&Parser::string, this),   std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Number)]       = ParseRule{std::bind_front(&Parser::number, this),   std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::And)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::And)]          = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::and_, this),   Precedence::And};
             rules[static_cast<size_t>(TokenType::Class)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Else)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::False)]        = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
@@ -85,7 +87,7 @@ namespace
             rules[static_cast<size_t>(TokenType::Fun)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::If)]           = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Null)]         = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::Or)]           = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Or)]           = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::or_, this),    Precedence::Or};
             rules[static_cast<size_t>(TokenType::Print)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Return)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Super)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -158,6 +160,39 @@ namespace
             emitByte(static_cast<uint8_t>(byte));
         }
 
+        size_t emitJump(Opcode jumpInstruction)
+        {
+            emitByte(jumpInstruction); // TODO add longer jump support
+            emitByte(0xFF);
+            emitByte(0xFF);
+
+            return chunk.getCode().size() - 2;
+        }
+
+        void emitLoop(size_t loopStart)
+        {
+            emitByte(Opcode::LOOP);
+
+            size_t offset = chunk.getCode().size() - loopStart + 2;
+
+            if(offset > std::numeric_limits<uint16_t>::max())
+                errorAt("Loop body is to large to encode", previous.line);
+
+            emitByte((offset >> 8) & 0xFF);
+            emitByte(offset & 0xFF);
+        }
+
+        void patchJump(size_t offset)
+        {
+            size_t jump = chunk.getCode().size() - offset - 2;
+
+            if(jump > std::numeric_limits<uint16_t>::max())
+                errorAt("Jump to big to encode", previous.line);
+
+            chunk.getCode()[offset] = (jump >> 8) & 0xFF;
+            chunk.getCode()[offset + 1] = jump & 0xFF;
+        }
+
         ParseRule* getRule(TokenType type)
         {
             debug_assert(static_cast<size_t>(type) < static_cast<size_t>(TokenType::Max), std::format("Invalid token type of '{}' passed", static_cast<int>(type)));
@@ -222,6 +257,28 @@ namespace
             }
 
             return -1;
+        }
+
+        void and_()
+        {
+            size_t endJump = emitJump(Opcode::JUMP_IF_FALSE);
+
+            emitByte(Opcode::POP);
+            parsePrecedence(Precedence::And);
+
+            patchJump(endJump);
+        }
+
+        void or_()
+        {
+            size_t elseJump = emitJump(Opcode::JUMP_IF_FALSE); // TODO add JUMP_IF_TRUE
+            size_t endJump = emitJump(Opcode::JUMP);
+
+            patchJump(elseJump);
+            emitByte(Opcode::POP);
+
+            parsePrecedence(Precedence::Or);
+            patchJump(endJump);
         }
 
         void variable()
@@ -338,11 +395,156 @@ namespace
             emitByte(Opcode::PRINT);
         }
 
-        void expressionStatement()
+        void ifStatement()
         {
+            expect(TokenType::LeftBracket, "Expect '(' after 'if'");
             expression();
-            expect(TokenType::Semicolon, "Expect ';' after expression statement.");
+            expect(TokenType::RightBracket, "Expect closing ')' after condition");
+
+            Vector<size_t> elseJumps;
+
+            size_t thenJump = emitJump(Opcode::JUMP_IF_FALSE);
             emitByte(Opcode::POP);
+            statement();
+
+            elseJumps.push_back(emitJump(Opcode::JUMP));
+
+            while(match(TokenType::Else) && match(TokenType::If))
+            {
+                patchJump(thenJump);
+                emitByte(Opcode::POP);
+
+                expect(TokenType::LeftBracket, "Expect '(' after 'else if'");
+                expression();
+                expect(TokenType::RightBracket, "Expect closing ')' after condition");
+
+                thenJump = emitJump(Opcode::JUMP_IF_FALSE);
+                emitByte(Opcode::POP);
+                statement();
+
+                elseJumps.push_back(emitJump(Opcode::JUMP));
+            }
+
+            patchJump(thenJump);
+            emitByte(Opcode::POP);
+
+            if(previous.type == TokenType::Else)
+                statement();
+
+            for(size_t elseJump : elseJumps)
+                patchJump(elseJump);
+        }
+
+        void whileStatement()
+        {
+            const int outerLoopStart = currentLoopStart;
+            currentLoopStart = chunk.getCode().size();
+
+            Vector<size_t> outerExitJumps = std::move(exitJumps);
+            exitJumps = Vector<size_t>{};
+
+            expect(TokenType::LeftBracket, "Expect '(' after 'while'");
+            expression();
+            expect(TokenType::RightBracket, "Expect closing ')' after condition");
+
+            size_t exitJump = emitJump(Opcode::JUMP_IF_FALSE);
+
+            emitByte(Opcode::POP);
+            statement();
+
+            emitLoop(currentLoopStart);
+
+            patchJump(exitJump);
+            emitByte(Opcode::POP);
+
+            for(size_t exitJump : exitJumps)
+                patchJump(exitJump);
+
+            currentLoopStart = outerLoopStart;
+            exitJumps = std::move(outerExitJumps);
+        }
+
+        void forStatement()
+        {
+            beginScope();
+
+            expect(TokenType::LeftBracket, "Expect '(' after 'for'");
+
+            if(match(TokenType::Semicolon));
+            else if(match(TokenType::Let))
+                variableDeclaration();
+            else
+                expressionStatement();
+
+            const int outerLoopStart = currentLoopStart;
+            currentLoopStart = chunk.getCode().size();
+
+            Vector<size_t> outerExitJumps = std::move(exitJumps);
+            exitJumps = Vector<size_t>{};
+
+            int exitJump;
+            if(!match(TokenType::Semicolon))
+            {
+                expression();
+                expect(TokenType::Semicolon, "Expect ';' after condition in for loop");
+
+                exitJump = emitJump(Opcode::JUMP_IF_FALSE);
+                emitByte(Opcode::POP);
+            }
+
+            if(!match(TokenType::RightBracket))
+            {
+                size_t bodyJump = emitJump(Opcode::JUMP);
+
+                size_t incrementStart = chunk.getCode().size();
+
+                expression();
+                emitByte(Opcode::POP);
+
+                expect(TokenType::RightBracket, "Expect closing ')' for 'for' statement");
+
+                emitLoop(currentLoopStart);
+                currentLoopStart = incrementStart;
+                patchJump(bodyJump);
+            }
+
+            statement();
+
+            emitLoop(currentLoopStart);
+
+            if(exitJump != -1)
+            {
+                patchJump(exitJump);
+                emitByte(Opcode::POP);
+            }
+
+            for(size_t exitJump : exitJumps)
+                patchJump(exitJump);
+
+            currentLoopStart = outerLoopStart;
+            exitJumps = std::move(outerExitJumps);
+
+            endScope();
+        }
+
+        void continueStatement()
+        {
+            if(currentLoopStart == -1)
+                errorAt("continue must be in a loop", previous.line);
+
+            emitLoop(currentLoopStart);
+
+            expect(TokenType::Semicolon, "Expect ';' after continue");
+        }
+
+        void breakStatement()
+        {
+            if(currentLoopStart == -1)
+                errorAt("break must be in a loop", previous.line);
+
+            exitJumps.push_back(emitJump(Opcode::JUMP));
+
+            expect(TokenType::Semicolon, "Expect ';' after break");
         }
 
         void blockStatement()
@@ -369,10 +571,27 @@ namespace
             }
         }
 
+        void expressionStatement()
+        {
+            expression();
+            expect(TokenType::Semicolon, "Expect ';' after expression statement.");
+            emitByte(Opcode::POP);
+        }
+
         void statement()
         {
             if(match(TokenType::Print))
                 printStatement();
+            else if(match(TokenType::If))
+                ifStatement();
+            else if(match(TokenType::While))
+                whileStatement();
+            else if(match(TokenType::For))
+                forStatement();
+            else if(match(TokenType::Continue))
+                continueStatement();
+            else if(match(TokenType::Break))
+                breakStatement();
             else if(match(TokenType::LeftBrace))
             {
                 beginScope();
@@ -505,6 +724,9 @@ namespace
         Local locals[MAXIMUM_LOCAL_VARIABLES];
         int localCount = 0;
         int scopeDepth = 0;
+
+        int currentLoopStart = -1;
+        Vector<size_t> exitJumps;
 
         bool canAssign = false;
         bool panicMode = false;

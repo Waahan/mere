@@ -46,6 +46,22 @@ namespace
 
         return offset + 2;
     }
+
+    size_t jumpInstruction(std::string_view name, int sign, const Chunk& chunk, size_t offset)
+    {
+        if(offset + 2 >= chunk.getCode().size())
+        {
+            std::println("No operand given for jump instruction");
+            return offset + 1;
+        }
+
+        uint16_t jump = (uint16_t(chunk.getCode()[offset + 1] << 8));
+        jump |= chunk.getCode()[offset + 2];
+
+        std::println("{:<16} {:4} -> {}", name, offset, offset + 3 + sign * jump);
+
+        return offset + 3;
+    }
 }
 
 size_t disassembleInstruction(const Chunk& chunk, size_t offset)
@@ -129,6 +145,15 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::NOT:
             return simpleInstruction("OP_NOT", offset);
+
+        case Opcode::JUMP:
+            return jumpInstruction("OP_JUMP", 1, chunk, offset);
+
+        case Opcode::JUMP_IF_FALSE:
+            return jumpInstruction("OP_JUMP_IF_FALSE", 1, chunk, offset);
+
+        case Opcode::LOOP:
+            return jumpInstruction("OP_LOOP", -1, chunk, offset);
 
         case Opcode::PRINT:
             return simpleInstruction("OP_PRINT", offset);

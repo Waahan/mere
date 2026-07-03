@@ -23,7 +23,8 @@ enum class TokenType : uint8_t
     And, Class, Else, False,
     For, Fun, If, Null, Or,
     Print, Return, Super, This,
-    True, Let, While,
+    True, Let, While, Break,
+    Continue,
 
     EndOfFile,
     Max // For working with arrays has to be last element
@@ -71,6 +72,8 @@ constexpr inline std::string tokenTypeToString(TokenType type)
         case TokenType::True: return "True";
         case TokenType::Let: return "Let";
         case TokenType::While: return "While";
+        case TokenType::Break: return "Break";
+        case TokenType::Continue: return "Continue";
         case TokenType::EndOfFile: return "EndOfFile";
         case TokenType::Max: return "Max";
     }
