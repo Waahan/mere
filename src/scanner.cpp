@@ -199,10 +199,10 @@ std::expected<Token, ScannerError> Scanner::nextToken()
             }
             else
                 return makeToken(TokenType::Dot);
-        case '-': return makeToken(TokenType::Minus);
-        case '+': return makeToken(TokenType::Plus);
-        case '/': return makeToken(TokenType::Slash);
-        case '*': return makeToken(TokenType::Star);
+        case '-': return makeToken(match('=') ? TokenType::MinusEqual : TokenType::Minus);
+        case '+': return makeToken(match('=') ? TokenType::PlusEqual : TokenType::Plus);
+        case '/': return makeToken(match('=') ? TokenType::SlashEqual : TokenType::Slash);
+        case '*': return makeToken(match('=') ? TokenType::StarEqual : TokenType::Star);
         case '!': return makeToken(match('=') ? TokenType::BangEqual : TokenType::Bang);
         case '=': return makeToken(match('=') ? TokenType::EqualEqual : TokenType::Equal);
         case '<': return makeToken(match('=') ? TokenType::LessEqual : TokenType::Less);

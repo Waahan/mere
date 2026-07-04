@@ -16,6 +16,8 @@ enum class TokenType : uint8_t
 
     Bang, BangEqual,
     Equal, EqualEqual,
+    PlusEqual, MinusEqual,
+    SlashEqual, StarEqual,
     Greater, GreaterEqual,
     Less, LessEqual,
 
@@ -53,6 +55,10 @@ constexpr inline std::string tokenTypeToString(TokenType type)
         case TokenType::BangEqual: return "BangEqual";
         case TokenType::Equal: return "Equal";
         case TokenType::EqualEqual: return "EqualEqual";
+        case TokenType::PlusEqual: return "PlusEqual";
+        case TokenType::MinusEqual: return "MinusEqual";
+        case TokenType::SlashEqual: return "SlashEqual";
+        case TokenType::StarEqual: return "StarEqual";
         case TokenType::Greater: return "Greater";
         case TokenType::GreaterEqual: return "GreaterEqual";
         case TokenType::Less: return "Less";

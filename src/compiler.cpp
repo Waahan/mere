@@ -208,6 +208,11 @@ namespace
             return &rules[static_cast<size_t>(type)];
         }
 
+        bool isAssignment()
+        {
+            return match(TokenType::Equal) || match(TokenType::PlusEqual) || match(TokenType::MinusEqual) || match(TokenType::SlashEqual) || match(TokenType::StarEqual);
+        }
+
         void parsePrecedence(Precedence precedence)
         {
             advance();
@@ -231,7 +236,7 @@ namespace
                 infixRule();
             }
 
-            if(canAssign && match(TokenType::Equal))
+            if(canAssign && isAssignment())
                 errorAt("Invalid assignment target", previous.line);
         }
 
@@ -325,9 +330,52 @@ namespace
                 setOpcode = Opcode::SET_GLOBAL;
             }
 
-            if(canAssign && match(TokenType::Equal))
+            if(canAssign && isAssignment())
             {
+                const TokenType assignmentType = previous.type;
+
+                switch(assignmentType)
+                {
+                    case TokenType::Equal:
+                        break;
+
+                    case TokenType::PlusEqual:
+                    case TokenType::MinusEqual:
+                    case TokenType::SlashEqual:
+                    case TokenType::StarEqual:
+                        emitByte(getOpcode);
+                        emitByte(variableIndex);
+                        break;
+
+                    default: debug_assert(true, std::format("Token '{}' shouldn't be passed to assignment", tokenTypeToString(previous.type)));
+                }
+
                 expression();
+
+                switch(assignmentType)
+                {
+                    case TokenType::Equal:
+                        break;
+
+                    case TokenType::PlusEqual:
+                        emitByte(Opcode::ADD);
+                        break;
+
+                    case TokenType::MinusEqual:
+                        emitByte(Opcode::SUBTRACT);
+                        break;
+
+                    case TokenType::SlashEqual:
+                        emitByte(Opcode::DIVIDE);
+                        break;
+
+                    case TokenType::StarEqual:
+                        emitByte(Opcode::MULTIPLY);
+                        break;
+
+                    default: break; //unreachable
+                }
+
                 emitByte(setOpcode);
             }
             else
