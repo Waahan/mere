@@ -28,12 +28,14 @@ cmake --build .
 
 ## TODO
 
-* Refactor
 * Check compile status result
+
 * Add different number literals
 * Add string escape sequences
+
 * Add modulus
-* Add bitwise operations
-* Fix endian handling
+
 * Add arrays
 * Add hash maps
+
+* Have a chunk validation pass

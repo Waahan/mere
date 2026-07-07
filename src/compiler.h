@@ -1,6 +1,6 @@
 #pragma once
 
-#include "scanner.h"
 #include "chunk.h"
+#include "scanner.h"
 
 Chunk compile(Scanner&& scanner);

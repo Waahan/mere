@@ -19,7 +19,7 @@ namespace
         uint32_t constantIndex = 0;
         if(isLong)
         {
-            constantIndex = bytes_to_uint24(&chunk.getCode()[offset + 1], chunk.getEndian());
+            constantIndex = little_to_native(chunk.getCode()[offset + 1] | (chunk.getCode()[offset + 2] << 8) | (chunk.getCode()[offset + 3] << 16));
             offset += 2;
         }
         else
@@ -172,7 +172,5 @@ void disassembleChunk(const Chunk& chunk, std::string_view name)
     std::println("=== {} ===", name);
 
     for(size_t offset = 0; offset < chunk.getCode().size();)
-    {
         offset = disassembleInstruction(chunk, offset);
-    }
 }

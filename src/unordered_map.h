@@ -170,6 +170,7 @@ class unordered_map
             newEntry->state = EntryState::Occupied;
             newEntry->key = std::move(entry.key);
             newEntry->value = std::move(entry.value);
+
             count++;
         }
 

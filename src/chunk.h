@@ -4,8 +4,8 @@
 
 #include "error.h"
 #include "vector.h"
+#include "endian_conversion.h"
 #include "value.h"
-#include "endian.h"
 
 enum class Opcode : uint8_t
 {
@@ -45,6 +45,7 @@ struct LineChunk
     uint32_t line;
 };
 
+// Multi byte sequences are in little endian
 class Chunk
 {
     public:
@@ -60,7 +61,7 @@ class Chunk
 
     void writeConstantIndex(size_t index, uint32_t line)
     {
-        if(index <= 256)
+        if(index < 256)
         {
             writeCode(Opcode::CONSTANT, line);
             writeCode(index, line);
@@ -71,8 +72,9 @@ class Chunk
 
             writeCode(Opcode::CONSTANT_LONG, line);
 
-            uint8_t bytes[3];
-            uint24_to_bytes(index, &bytes[0], endian);
+            uint32_t indexBytes = native_to_little(static_cast<uint32_t>(index));
+
+            uint8_t* bytes = reinterpret_cast<uint8_t*>(&indexBytes);
             writeCode(bytes[0], line);
             writeCode(bytes[1], line);
             writeCode(bytes[2], line);
@@ -113,11 +115,12 @@ class Chunk
         writeCode(static_cast<uint8_t>(data), line);
     }
 
-    std::endian getEndian() const { return endian; }
     const Vector<uint8_t>& getCode() const { return code; }
     Vector<uint8_t>& getCode() { return code; }
+
     const Vector<Value>& getConstants() const { return constants; }
     Vector<Value>& getConstants() { return constants; }
+
     uint32_t getLine(size_t offset) const
     {
         for(size_t lineIndex = 0; lineIndex < lines.size(); lineIndex++)
@@ -130,7 +133,6 @@ class Chunk
     }
 
     private:
-    std::endian endian = std::endian::native;
     Vector<Value> constants;
     Vector<uint8_t> code;
 

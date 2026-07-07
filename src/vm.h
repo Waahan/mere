@@ -85,17 +85,18 @@ class VM
     void runtimeError(std::string errorMessage, uint8_t* instructionPointer);
     InterpretResult run();
 
-    ObjectString* getVariableName(uint8_t* instructionPointer)
+    void addObject(Value& newValue)
     {
-        debug_assert((instructionPointer + 1) != currentChunk.getCode().end(), "No operand variable name index");
+        if(newValue.isString())
+            newValue = internString(newValue.asString());
+        else
+            registerObject(newValue.asObject());
+    }
+
+    ObjectString* getGlobalVariableName(uint8_t* instructionPointer)
+    {
         uint8_t globalNameIndex = *instructionPointer;
-
-        debug_assert(globalNameIndex < currentChunk.getConstants().size(), "Constant index not in constant pool");
-
         Value& variableName = currentChunk.getConstants()[globalNameIndex];
-
-        debug_assert(variableName.isString(), "Variable name must be a string");
-
         variableName = internString(variableName.asString());
 
         return variableName.asString();

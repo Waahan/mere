@@ -53,6 +53,17 @@ namespace
         int depth;
     };
 
+    struct Loop
+    {
+        Loop(size_t setStart, int setDepth, Loop* setEnclosing) : start{setStart}, depth{setDepth}, exitJumps{}, enclosing{setEnclosing} {}
+
+        size_t start;
+        int depth;
+        std::vector<size_t> exitJumps;
+
+        Loop* enclosing;
+    };
+
     class Parser
     {
         public:
@@ -313,6 +324,55 @@ namespace
             patchJump(endJump);
         }
 
+        void compileAssignment(Opcode getOpcode, Opcode setOpcode, size_t variableIndex)
+        {
+            const TokenType assignmentType = previous.type;
+
+            switch(assignmentType)
+            {
+                case TokenType::Equal:
+                    break;
+
+                case TokenType::PlusEqual:
+                case TokenType::MinusEqual:
+                case TokenType::SlashEqual:
+                case TokenType::StarEqual:
+                    emitByte(getOpcode);
+                    emitByte(variableIndex);
+                    break;
+
+                default: debug_assert(true, std::format("Token '{}' shouldn't be passed to assignment", tokenTypeToString(previous.type)));
+            }
+
+            expression();
+
+            switch(assignmentType)
+            {
+                case TokenType::Equal:
+                    break;
+
+                case TokenType::PlusEqual:
+                    emitByte(Opcode::ADD);
+                    break;
+
+                case TokenType::MinusEqual:
+                    emitByte(Opcode::SUBTRACT);
+                    break;
+
+                case TokenType::SlashEqual:
+                    emitByte(Opcode::DIVIDE);
+                    break;
+
+                case TokenType::StarEqual:
+                    emitByte(Opcode::MULTIPLY);
+                    break;
+
+                default: break; //unreachable
+            }
+
+            emitByte(setOpcode);
+        }
+
         void variable()
         {
             Opcode getOpcode, setOpcode;
@@ -331,53 +391,7 @@ namespace
             }
 
             if(canAssign && isAssignment())
-            {
-                const TokenType assignmentType = previous.type;
-
-                switch(assignmentType)
-                {
-                    case TokenType::Equal:
-                        break;
-
-                    case TokenType::PlusEqual:
-                    case TokenType::MinusEqual:
-                    case TokenType::SlashEqual:
-                    case TokenType::StarEqual:
-                        emitByte(getOpcode);
-                        emitByte(variableIndex);
-                        break;
-
-                    default: debug_assert(true, std::format("Token '{}' shouldn't be passed to assignment", tokenTypeToString(previous.type)));
-                }
-
-                expression();
-
-                switch(assignmentType)
-                {
-                    case TokenType::Equal:
-                        break;
-
-                    case TokenType::PlusEqual:
-                        emitByte(Opcode::ADD);
-                        break;
-
-                    case TokenType::MinusEqual:
-                        emitByte(Opcode::SUBTRACT);
-                        break;
-
-                    case TokenType::SlashEqual:
-                        emitByte(Opcode::DIVIDE);
-                        break;
-
-                    case TokenType::StarEqual:
-                        emitByte(Opcode::MULTIPLY);
-                        break;
-
-                    default: break; //unreachable
-                }
-
-                emitByte(setOpcode);
-            }
+                compileAssignment(getOpcode, setOpcode, variableIndex);
             else
                 emitByte(getOpcode);
 
@@ -569,15 +583,27 @@ namespace
                 patchJump(elseJump);
         }
 
+
+        Loop startLoop()
+        {
+            Loop newLoop{chunk.getCode().size(), scopeDepth, currentLoop};
+
+            currentLoop = &newLoop;
+
+            return newLoop;
+        }
+
+        void endLoop(Loop& endingLoop)
+        {
+            for(size_t exitJump : endingLoop.exitJumps)
+                patchJump(exitJump);
+
+            currentLoop = endingLoop.enclosing;
+        }
+
         void whileStatement()
         {
-            const int outerLoopStart = currentLoopStart;
-            currentLoopStart = chunk.getCode().size();
-            const int outerLoopScope = loopDepth;
-            loopDepth = scopeDepth;
-
-            Vector<size_t> outerExitJumps = std::move(exitJumps);
-            exitJumps = Vector<size_t>{};
+            Loop loop = startLoop();
 
             expect(TokenType::LeftBracket, "Expect '(' after 'while'");
             expression();
@@ -588,17 +614,12 @@ namespace
             emitByte(Opcode::POP);
             statement();
 
-            emitLoop(currentLoopStart);
+            emitLoop(loop.start);
 
             patchJump(exitJump);
             emitByte(Opcode::POP);
 
-            for(size_t exitJump : exitJumps)
-                patchJump(exitJump);
-
-            currentLoopStart = outerLoopStart;
-            loopDepth = outerLoopScope;
-            exitJumps = std::move(outerExitJumps);
+            endLoop(loop);
         }
 
         void forStatement()
@@ -613,16 +634,9 @@ namespace
             else
                 expressionStatement();
 
-            const int outerLoopStart = currentLoopStart;
-            currentLoopStart = chunk.getCode().size();
+            Loop loop = startLoop();
 
-            const int outerLoopScope = loopDepth;
-            loopDepth = scopeDepth;
-
-            Vector<size_t> outerExitJumps = std::move(exitJumps);
-            exitJumps = Vector<size_t>{};
-
-            int exitJump;
+            int exitJump = -1;
             if(!match(TokenType::Semicolon))
             {
                 expression();
@@ -635,7 +649,6 @@ namespace
             if(!match(TokenType::RightBracket))
             {
                 size_t bodyJump = emitJump(Opcode::JUMP);
-
                 size_t incrementStart = chunk.getCode().size();
 
                 expression();
@@ -643,14 +656,14 @@ namespace
 
                 expect(TokenType::RightBracket, "Expect closing ')' for 'for' statement");
 
-                emitLoop(currentLoopStart);
-                currentLoopStart = incrementStart;
+                emitLoop(loop.start);
+                loop.start = incrementStart;
                 patchJump(bodyJump);
             }
 
             statement();
 
-            emitLoop(currentLoopStart);
+            emitLoop(loop.start);
 
             if(exitJump != -1)
             {
@@ -658,13 +671,7 @@ namespace
                 emitByte(Opcode::POP);
             }
 
-            for(size_t exitJump : exitJumps)
-                patchJump(exitJump);
-
-            currentLoopStart = outerLoopStart;
-            loopDepth = outerLoopScope;
-            exitJumps = std::move(outerExitJumps);
-
+            endLoop(loop);
             endScope();
         }
 
@@ -676,24 +683,30 @@ namespace
 
         void continueStatement()
         {
-            if(currentLoopStart == -1)
+            if(!currentLoop)
+            {
                 errorAt("continue must be in a loop", previous.line);
+                return;
+            }
 
-            popLocals(loopDepth);
+            popLocals(currentLoop->depth);
 
-            emitLoop(currentLoopStart);
+            emitLoop(currentLoop->start);
 
             expect(TokenType::Semicolon, "Expect ';' after continue");
         }
 
         void breakStatement()
         {
-            if(currentLoopStart == -1)
+            if(!currentLoop)
+            {
                 errorAt("break must be in a loop", previous.line);
+                return;
+            }
 
-            popLocals(loopDepth);
+            popLocals(currentLoop->depth);
 
-            exitJumps.push_back(emitJump(Opcode::JUMP));
+            currentLoop->exitJumps.push_back(emitJump(Opcode::JUMP));
 
             expect(TokenType::Semicolon, "Expect ';' after break");
         }
@@ -814,6 +827,7 @@ namespace
 
         void synchronize()
         {
+            compileError = true;
             panicMode = false;
 
             while(current.type != TokenType::EndOfFile)
@@ -878,12 +892,12 @@ namespace
         int localCount = 0;
         int scopeDepth = 0;
 
-        int currentLoopStart = -1;
-        int loopDepth = -1;
-        Vector<size_t> exitJumps;
+        Loop* currentLoop{nullptr};
 
         bool canAssign = false;
+
         bool panicMode = false;
+        bool compileError = false;
 
         Chunk& chunk;
     };
