@@ -573,6 +573,8 @@ namespace
         {
             const int outerLoopStart = currentLoopStart;
             currentLoopStart = chunk.getCode().size();
+            const int outerLoopScope = loopDepth;
+            loopDepth = scopeDepth;
 
             Vector<size_t> outerExitJumps = std::move(exitJumps);
             exitJumps = Vector<size_t>{};
@@ -595,6 +597,7 @@ namespace
                 patchJump(exitJump);
 
             currentLoopStart = outerLoopStart;
+            loopDepth = outerLoopScope;
             exitJumps = std::move(outerExitJumps);
         }
 
@@ -612,6 +615,9 @@ namespace
 
             const int outerLoopStart = currentLoopStart;
             currentLoopStart = chunk.getCode().size();
+
+            const int outerLoopScope = loopDepth;
+            loopDepth = scopeDepth;
 
             Vector<size_t> outerExitJumps = std::move(exitJumps);
             exitJumps = Vector<size_t>{};
@@ -656,15 +662,24 @@ namespace
                 patchJump(exitJump);
 
             currentLoopStart = outerLoopStart;
+            loopDepth = outerLoopScope;
             exitJumps = std::move(outerExitJumps);
 
             endScope();
+        }
+
+        void popLocals(int depth)
+        {
+            for(int i = localCount - 1; i >= 0 && locals[i].depth > depth; i--)
+                emitByte(Opcode::POP);
         }
 
         void continueStatement()
         {
             if(currentLoopStart == -1)
                 errorAt("continue must be in a loop", previous.line);
+
+            popLocals(loopDepth);
 
             emitLoop(currentLoopStart);
 
@@ -675,6 +690,8 @@ namespace
         {
             if(currentLoopStart == -1)
                 errorAt("break must be in a loop", previous.line);
+
+            popLocals(loopDepth);
 
             exitJumps.push_back(emitJump(Opcode::JUMP));
 
@@ -862,6 +879,7 @@ namespace
         int scopeDepth = 0;
 
         int currentLoopStart = -1;
+        int loopDepth = -1;
         Vector<size_t> exitJumps;
 
         bool canAssign = false;
