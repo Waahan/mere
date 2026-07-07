@@ -55,8 +55,7 @@ namespace
             return offset + 1;
         }
 
-        uint16_t jump = (uint16_t(chunk.getCode()[offset + 1] << 8));
-        jump |= chunk.getCode()[offset + 2];
+        uint16_t jump = little_to_native(static_cast<uint16_t>(chunk.getCode()[offset + 1] | (chunk.getCode()[offset + 2] << 8)));
 
         std::println("{:<16} {:4} -> {}", name, offset, offset + 3 + sign * jump);
 

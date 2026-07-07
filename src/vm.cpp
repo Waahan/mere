@@ -16,6 +16,12 @@ InterpretResult VM::interpret(Chunk&& newChunk)
     currentChunk = std::move(newChunk);
     stack.reset();
 
+    for(Value& value : currentChunk.getConstants())
+    {
+        if(value.isObject())
+            addObject(value);
+    }
+
     return run();
 }
 
@@ -68,22 +74,16 @@ InterpretResult VM::run()
 
                 Value newValue = currentChunk.getConstants()[index];
 
-                if(newValue.isObject())
-                    addObject(newValue);
-
                 stack.push(newValue);
                 break;
             }
 
             case Opcode::CONSTANT_LONG:
             {
-                uint32_t index = little_to_native(instructionPointer[0] | (instructionPointer[1] << 8) | (instructionPointer[2] << 16));
+                uint32_t index = little_to_native(static_cast<uint32_t>(instructionPointer[0] | (instructionPointer[1] << 8) | (instructionPointer[2] << 16)));
                 instructionPointer += 3;
 
                 Value newValue = currentChunk.getConstants()[index];
-
-                if(newValue.isObject())
-                    addObject(newValue);
 
                 stack.push(newValue);
                 break;
@@ -307,8 +307,8 @@ InterpretResult VM::run()
 
             case Opcode::JUMP:
             {
+                uint16_t offset = little_to_native(static_cast<uint16_t>(instructionPointer[0] | (instructionPointer[1] << 8)));
                 instructionPointer += 2;
-                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
 
                 instructionPointer += offset;
                 break;
@@ -316,8 +316,8 @@ InterpretResult VM::run()
 
             case Opcode::JUMP_IF_FALSE:
             {
+                uint16_t offset = little_to_native(static_cast<uint16_t>(instructionPointer[0] | (instructionPointer[1] << 8)));
                 instructionPointer += 2;
-                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
 
                 if(isFalsey(stack.peek(0)))
                     instructionPointer += offset;
@@ -326,8 +326,8 @@ InterpretResult VM::run()
 
             case Opcode::LOOP:
             {
+                uint16_t offset = little_to_native(static_cast<uint16_t>(instructionPointer[0] | (instructionPointer[1] << 8)));
                 instructionPointer += 2;
-                uint16_t offset = (uint16_t)((instructionPointer[-2] << 8) | instructionPointer[-1]);
 
                 instructionPointer -= offset;
                 break;

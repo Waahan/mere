@@ -197,8 +197,10 @@ namespace
             if(offset > std::numeric_limits<uint16_t>::max())
                 errorAt("Loop body is to large to encode", previous.line);
 
-            emitByte((offset >> 8) & 0xFF);
-            emitByte(offset & 0xFF);
+            uint16_t encodedOffset = native_to_little(static_cast<uint16_t>(offset));
+
+            emitByte(encodedOffset & 0xFF);
+            emitByte((encodedOffset >> 8) & 0xFF);
         }
 
         void patchJump(size_t offset)
@@ -208,8 +210,10 @@ namespace
             if(jump > std::numeric_limits<uint16_t>::max())
                 errorAt("Jump to big to encode", previous.line);
 
-            chunk.getCode()[offset] = (jump >> 8) & 0xFF;
-            chunk.getCode()[offset + 1] = jump & 0xFF;
+            uint16_t encodedJump = native_to_little(static_cast<uint16_t>(jump));
+
+            chunk.getCode()[offset] = encodedJump & 0xFF;
+            chunk.getCode()[offset + 1] = (encodedJump >> 8) & 0xFF;
         }
 
         ParseRule* getRule(TokenType type)
