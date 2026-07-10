@@ -2,8 +2,9 @@
 
 #include <format>
 
-#include "object.h"
 #include "unordered_map.h"
+
+#include "object_forward.h"
 
 enum class ValueType : uint8_t
 {
@@ -48,6 +49,8 @@ class Value
     bool isNumber() const { return type == ValueType::Number; }
     bool isObject() const { return type == ValueType::Object; }
     bool isString() const { return isObject() && asObject()->type == ObjectType::String; }
+    bool isFunction() const { return isObject() && asObject()->type == ObjectType::Function; }
+    bool isNativeFunction() const { return isObject() && asObject()->type == ObjectType::NativeFunction; }
 
     bool asBool() const { return as.boolean; }
     NumberType asNumber() const { return as.number; }
@@ -58,7 +61,14 @@ class Value
     ObjectString* asString() { return reinterpret_cast<ObjectString*>(as.object); }
     const ObjectString* asString() const { return reinterpret_cast<ObjectString*>(as.object); }
 
+    ObjectFunction* asFunction() { return reinterpret_cast<ObjectFunction*>(as.object); }
+    const ObjectFunction* asFunction() const { return reinterpret_cast<ObjectFunction*>(as.object); }
+
+    ObjectNativeFunction* asNativeFunction() { return reinterpret_cast<ObjectNativeFunction*>(as.object); }
+    const ObjectNativeFunction* asNativeFunction() const { return reinterpret_cast<ObjectNativeFunction*>(as.object); }
+
     ValueType getType() const { return type; }
+    ObjectType getObjectType() const { return asObject()->type; }
 
     private:
     ValueType type;
@@ -141,7 +151,7 @@ struct Hasher<Value>
             }
 
             case ValueType::Object:
-                hash.add(Hasher<Object>{}(value.asObject()));
+                hash.add(hashObject(value.asObject()));
                 break;
         }
 

@@ -1,5 +1,7 @@
 #include "disassembler.h"
 
+#include "object.h"
+
 namespace
 {
     size_t simpleInstruction(std::string_view name, size_t offset)
@@ -153,6 +155,9 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::LOOP:
             return jumpInstruction("OP_LOOP", -1, chunk, offset);
+
+        case Opcode::CALL:
+            return byteInstruction("OP_CALL", chunk, offset);
 
         case Opcode::PRINT:
             return simpleInstruction("OP_PRINT", offset);

@@ -1,0 +1,23 @@
+#pragma once
+
+enum class ObjectType : uint8_t
+{
+    String,
+    Function,
+    NativeFunction
+};
+
+struct Object
+{
+    ObjectType type;
+    Object* next = nullptr;
+};
+
+inline std::string objectString(const Object* object);
+inline HasherType hashObject(const Object* object);
+
+struct ObjectString;
+struct ObjectFunction; // forward declaration resolves chunk circular references
+
+struct Value;
+struct ObjectNativeFunction;

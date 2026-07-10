@@ -28,7 +28,11 @@ cmake --build .
 
 ## TODO
 
+* Add GNU readline to REPL on linux builds
+* Errors using line output
 * Check compile status result
+
+* Add lambda support
 
 * Add different number literals
 * Add string escape sequences

@@ -6,6 +6,7 @@
 
 #include "unordered_map.h"
 #include "vector.h"
+#include "object.h"
 
 template<>
 struct Hasher<std::string_view>
@@ -64,12 +65,22 @@ namespace
         Loop* enclosing;
     };
 
+    struct Function
+    {
+        Function(Chunk* setChunk, Function* setEnclosing = nullptr) : chunk{setChunk}, enclosing{setEnclosing} {}
+
+        Chunk* chunk;
+        unordered_map<Value, size_t> constantsMap;
+
+        Function* enclosing;
+    };
+
     class Parser
     {
         public:
-        Parser(Scanner&& setScanner, Chunk& setChunk) : scanner{std::move(setScanner)}, chunk{setChunk}
+        Parser(Scanner&& setScanner, Chunk& setChunk) : scanner{std::move(setScanner)}, script{&setChunk}, function{&script}
         {
-            rules[static_cast<size_t>(TokenType::LeftBracket)]  = ParseRule{std::bind_front(&Parser::grouping, this), std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::LeftBracket)]  = ParseRule{std::bind_front(&Parser::grouping, this), std::bind_front(&Parser::call, this),   Precedence::Call};
             rules[static_cast<size_t>(TokenType::RightBracket)] = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::LeftBrace)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::RightBrace)]   = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -115,6 +126,10 @@ namespace
             rules[static_cast<size_t>(TokenType::Case)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Default)]      = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::EndOfFile)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+
+            Local& reservedLocal = locals[localCount++];
+            reservedLocal.depth = 0;
+            reservedLocal.name = "";
         }
 
         Parser(const Parser& copyFrom) = delete;
@@ -171,7 +186,7 @@ namespace
 
         void emitByte(uint8_t byte)
         {
-            chunk.writeCode(byte, previous.line);
+            function->chunk->writeCode(byte, previous.line);
         }
 
         void emitByte(Opcode byte)
@@ -185,14 +200,14 @@ namespace
             emitByte(0xFF);
             emitByte(0xFF);
 
-            return chunk.getCode().size() - 2;
+            return function->chunk->getCode().size() - 2;
         }
 
         void emitLoop(size_t loopStart)
         {
             emitByte(Opcode::LOOP);
 
-            size_t offset = chunk.getCode().size() - loopStart + 2;
+            size_t offset = function->chunk->getCode().size() - loopStart + 2;
 
             if(offset > std::numeric_limits<uint16_t>::max())
                 errorAt("Loop body is to large to encode", previous.line);
@@ -205,15 +220,15 @@ namespace
 
         void patchJump(size_t offset)
         {
-            size_t jump = chunk.getCode().size() - offset - 2;
+            size_t jump = function->chunk->getCode().size() - offset - 2;
 
             if(jump > std::numeric_limits<uint16_t>::max())
                 errorAt("Jump to big to encode", previous.line);
 
             uint16_t encodedJump = native_to_little(static_cast<uint16_t>(jump));
 
-            chunk.getCode()[offset] = encodedJump & 0xFF;
-            chunk.getCode()[offset + 1] = (encodedJump >> 8) & 0xFF;
+            function->chunk->getCode()[offset] = encodedJump & 0xFF;
+            function->chunk->getCode()[offset + 1] = (encodedJump >> 8) & 0xFF;
         }
 
         ParseRule* getRule(TokenType type)
@@ -257,23 +272,31 @@ namespace
 
         void writeConstant(Value&& value, uint32_t line)
         {
-            if(constantsMap.contains(value))
+            if(function->constantsMap.contains(value))
             {
-                chunk.writeConstantIndex(constantsMap[value], line);
+                function->chunk->writeConstantIndex(function->constantsMap[value], line);
                 return;
             }
 
-            constantsMap.insert(value, chunk.writeConstant(value, line));
+            function->constantsMap.insert(value, function->chunk->writeConstant(value, line));
         }
 
-        size_t addStringConstant(std::string_view string)
+        size_t addConstant(Value&& value)
         {
-            if(stringsMap.contains(string))
-                return stringsMap[string];
+            if(function->constantsMap.contains(value))
+                return function->constantsMap[value];
 
-            size_t index = chunk.addConstant(Value{reinterpret_cast<Object*>(new ObjectString{string})});
-            stringsMap.insert(string, index);
-            return index;
+            size_t newIndex = function->chunk->addConstant(value);
+            function->constantsMap.insert(value, newIndex);
+            return newIndex;
+        }
+
+        ObjectString* internString(std::string_view string)
+        {
+            if(!stringsMap.contains(string))
+                return new ObjectString{string};
+
+            return stringsMap[string];
         }
 
         int resolveLocal(std::string_view name)
@@ -377,6 +400,36 @@ namespace
             emitByte(setOpcode);
         }
 
+        uint8_t argumentList()
+        {
+            uint8_t argumentCount = 0;
+            if(current.type != TokenType::RightBracket)
+            {
+                do {
+                    expression();
+
+                    if(argumentCount == 255)
+                    {
+                        errorAt("Can't have more than 255 arguments", previous.line);
+                        break;
+                    }
+
+                    argumentCount++;
+                } while(match(TokenType::Comma));
+            }
+
+            expect(TokenType::RightBracket, "Expect ')' after arguments");
+
+            return argumentCount;
+        }
+
+        void call()
+        {
+            uint8_t argumentCount = argumentList();
+            emitByte(Opcode::CALL);
+            emitByte(argumentCount);
+        }
+
         void variable()
         {
             Opcode getOpcode, setOpcode;
@@ -389,7 +442,7 @@ namespace
             }
             else
             {
-                variableIndex = addStringConstant(previous.string);
+                variableIndex = addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
                 getOpcode = Opcode::GET_GLOBAL;
                 setOpcode = Opcode::SET_GLOBAL;
             }
@@ -404,7 +457,7 @@ namespace
 
         void string()
         {
-            chunk.writeConstantIndex(addStringConstant(previous.string.substr(1, previous.string.size() - 2)), previous.line);
+            writeConstant(Value{reinterpret_cast<Object*>(internString(previous.string.substr(1, previous.string.size() - 2)))}, previous.line);
         }
 
         void number()
@@ -412,7 +465,7 @@ namespace
             NumberType value;
             std::from_chars(previous.string.data(), previous.string.data() + previous.string.size(), value);
 
-            if(chunk.getConstants().size() > 16777215)
+            if(function->chunk->getConstants().size() > 16777215)
             {
                 errorAt("To many constants", previous.line);
                 return;
@@ -590,7 +643,7 @@ namespace
 
         Loop startLoop()
         {
-            Loop newLoop{chunk.getCode().size(), scopeDepth, currentLoop};
+            Loop newLoop{function->chunk->getCode().size(), scopeDepth, currentLoop};
 
             currentLoop = &newLoop;
 
@@ -653,7 +706,7 @@ namespace
             if(!match(TokenType::RightBracket))
             {
                 size_t bodyJump = emitJump(Opcode::JUMP);
-                size_t incrementStart = chunk.getCode().size();
+                size_t incrementStart = function->chunk->getCode().size();
 
                 expression();
                 emitByte(Opcode::POP);
@@ -715,6 +768,27 @@ namespace
             expect(TokenType::Semicolon, "Expect ';' after break");
         }
 
+        void returnStatement()
+        {
+            if(function == &script)
+            {
+                errorAt("return must be inside a function", previous.line);
+                return;
+            }
+
+            if(match(TokenType::Semicolon))
+            {
+                emitByte(Opcode::CONSTANT_NULL);
+                emitByte(Opcode::RETURN);
+            }
+            else
+            {
+                expression();
+                expect(TokenType::Semicolon, "Expect ';' after return value");
+                emitByte(Opcode::RETURN);
+            }
+        }
+
         void blockStatement()
         {
             while(current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
@@ -762,6 +836,8 @@ namespace
                 continueStatement();
             else if(match(TokenType::Break))
                 breakStatement();
+            else if(match(TokenType::Return))
+                returnStatement();
             else if(match(TokenType::LeftBrace))
             {
                 beginScope();
@@ -779,9 +855,9 @@ namespace
             if(scopeDepth > 0)
                 return 0;
 
-            debug_assert(chunk.getConstants().size() < 256, "Too many constants for global variable to work");
+            debug_assert(function->chunk->getConstants().size() < 256, "Too many constants for global variable to work");
 
-            return addStringConstant(previous.string);
+            return addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
         }
 
         void addLocal(std::string_view name)
@@ -795,6 +871,17 @@ namespace
             Local& local = locals[localCount++];
             local.name = name;
             local.depth = scopeDepth;
+        }
+
+        void defineVariable(size_t globalIndex, std::string_view name)
+        {
+            if(scopeDepth == 0)
+            {
+                emitByte(Opcode::DEFINE_GLOBAL);
+                emitByte(static_cast<uint8_t>(globalIndex));
+            }
+            else
+                addLocal(name);
         }
 
         void variableDeclaration()
@@ -820,13 +907,7 @@ namespace
                     errorAt("Already a variable in scope by the same name", previous.line);
             }
 
-            if(scopeDepth == 0)
-            {
-                emitByte(Opcode::DEFINE_GLOBAL);
-                emitByte(static_cast<uint8_t>(globalIndex));
-            }
-            else
-                addLocal(name);
+            defineVariable(globalIndex, name);
         }
 
         void synchronize()
@@ -859,9 +940,64 @@ namespace
             }
         }
 
+        void functionDeclaration()
+        {
+            uint8_t globalIndex = parseVariable("Expected function name");
+            std::string_view name = previous.string;
+
+            ObjectFunction* newFunction = new ObjectFunction{internString(name)};
+
+            Function currentFunction{&newFunction->getChunk(), function};
+            function = &currentFunction;
+
+            functionCount++;
+            if(functionCount == MAXIMUM_FUNCTION_DEPTH)
+            {
+                errorAt("Maximum function depth exceeded", previous.line);
+                return;
+            }
+
+            beginScope();
+
+            expect(TokenType::LeftBracket, "Expect '(' after function name");
+
+            if(current.type != TokenType::RightBracket)
+            {
+                do {
+                    if(newFunction->getArity() == 255)
+                    {
+                        errorAt("Can't have more then 255 parameters.", previous.line);
+                        return;
+                    }
+                    newFunction->setArity()++;
+
+                    uint8_t constant = parseVariable("Expect parameter name.");
+                    defineVariable(constant, previous.string);
+                } while(match(TokenType::Comma));
+            }
+
+            expect(TokenType::RightBracket, "Expect ')' after parameters");
+            expect(TokenType::LeftBrace, "Expect '{' before function body");
+
+            blockStatement();
+
+            emitByte(Opcode::CONSTANT_NULL);
+            emitByte(Opcode::RETURN);
+
+            endScope();
+
+            function = function->enclosing;
+            functionCount--;
+
+            writeConstant(Value{reinterpret_cast<Object*>(newFunction)}, previous.line);
+            defineVariable(globalIndex, name);
+        }
+
         void declaration()
         {
-            if(match(TokenType::Let))
+            if(match(TokenType::Fun))
+                functionDeclaration();
+            else if(match(TokenType::Let))
                 variableDeclaration();
             else
                 statement();
@@ -877,6 +1013,7 @@ namespace
             while(!match(TokenType::EndOfFile))
                 declaration();
 
+            emitByte(Opcode::CONSTANT_NULL);
             emitByte(Opcode::RETURN);
             expect(TokenType::EndOfFile, "Expect end of expression");
         }
@@ -888,8 +1025,7 @@ namespace
 
         ParseRule rules[static_cast<size_t>(TokenType::Max)];
 
-        unordered_map<Value, size_t> constantsMap;
-        unordered_map<std::string_view, size_t> stringsMap;
+        unordered_map<std::string_view, ObjectString*> stringsMap;
 
         static constexpr const size_t MAXIMUM_LOCAL_VARIABLES = 256;
         Local locals[MAXIMUM_LOCAL_VARIABLES];
@@ -903,7 +1039,10 @@ namespace
         bool panicMode = false;
         bool compileError = false;
 
-        Chunk& chunk;
+        static constexpr const size_t MAXIMUM_FUNCTION_DEPTH = 256;
+        Function script;
+        Function* function{nullptr};
+        size_t functionCount = 0;
     };
 }
 

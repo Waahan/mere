@@ -35,6 +35,7 @@ enum class Opcode : uint8_t
     JUMP,
     JUMP_IF_FALSE,
     LOOP,
+    CALL,
     PRINT,
     RETURN
 };
