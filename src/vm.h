@@ -61,7 +61,7 @@ class StaticStack
 
 struct CallFrame
 {
-    ObjectFunction* function;
+    ObjectClosure* closure;
     uint8_t* instructionPointer;
     Value* slots;
 };
@@ -141,13 +141,13 @@ class VM
     ObjectString* getGlobalVariableName(CallFrame* frame)
     {
         uint8_t globalNameIndex = *frame->instructionPointer;
-        Value& variableName = frame->function->getChunk().getConstants()[globalNameIndex];
+        Value& variableName = frame->closure->getFunction()->getChunk().getConstants()[globalNameIndex];
         variableName = internString(variableName.asString());
 
         return variableName.asString();
     }
 
-    bool call(ObjectFunction* function, uint8_t argumentCount);
+    bool call(ObjectClosure* function, uint8_t argumentCount);
     bool callValue(Value callee, uint8_t argumentCount);
 
     static constexpr const size_t FRAMES_MAX = 64;
@@ -162,6 +162,42 @@ class VM
 
     unordered_map<ObjectString, ObjectString*> stringsTable;
     Value internString(ObjectString* newString);
+
+    ObjectUpvalue* openUpvalues{nullptr};
+    ObjectUpvalue* captureUpvalue(Value* local)
+    {
+        ObjectUpvalue* previousUpvalue{nullptr};
+        ObjectUpvalue* upvalue = openUpvalues;
+        while(upvalue && upvalue->location > local)
+        {
+            previousUpvalue = upvalue;
+            upvalue = upvalue->next;
+        }
+
+        if(upvalue && upvalue->location == local)
+            return upvalue;
+
+        ObjectUpvalue* newUpvalue = new ObjectUpvalue{local, upvalue};
+        registerObject(reinterpret_cast<Object*>(newUpvalue));
+
+        if(!previousUpvalue)
+            openUpvalues = newUpvalue;
+        else
+            previousUpvalue->next = newUpvalue;
+
+        return newUpvalue;
+    }
+
+    void closeUpvalues(Value* last)
+    {
+        while(openUpvalues && openUpvalues->location >= last)
+        {
+            ObjectUpvalue* upvalue = openUpvalues;
+            upvalue->closed = *upvalue->location;
+            upvalue->location = &upvalue->closed;
+            openUpvalues = upvalue->next;
+        }
+    }
 
     Object* firstObject = nullptr;
     void registerObject(Object* newObject)

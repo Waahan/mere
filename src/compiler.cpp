@@ -52,6 +52,7 @@ namespace
     {
         std::string_view name;
         int depth;
+        bool isCaptured;
     };
 
     struct Loop
@@ -65,12 +66,33 @@ namespace
         Loop* enclosing;
     };
 
+    struct Upvalue
+    {
+        uint8_t index;
+        bool isLocal;
+    };
+
     struct Function
     {
-        Function(Chunk* setChunk, Function* setEnclosing = nullptr) : chunk{setChunk}, enclosing{setEnclosing} {}
+        Function(Chunk* setChunk, Function* setEnclosing = nullptr) : chunk{setChunk}, enclosing{setEnclosing}
+        {
+            Local& reservedLocal = locals[localCount++];
+            reservedLocal.depth = 0;
+            reservedLocal.name = "";
+            reservedLocal.isCaptured = false;
+        }
 
         Chunk* chunk;
         unordered_map<Value, size_t> constantsMap;
+
+        static constexpr const size_t MAXIMUM_LOCAL_VARIABLES = 256;
+        Local locals[MAXIMUM_LOCAL_VARIABLES];
+        int localCount = 0;
+        int scopeDepth = 0;
+
+        static constexpr const size_t MAXIMUM_UPVALUES = 256;
+        Upvalue upvalues[MAXIMUM_UPVALUES];
+        size_t upvalueCount = 0;
 
         Function* enclosing;
     };
@@ -109,7 +131,7 @@ namespace
             rules[static_cast<size_t>(TokenType::Else)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::False)]        = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::For)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::Fun)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Fun)]          = ParseRule{std::bind_front(&Parser::lambda, this),   std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::If)]           = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Null)]         = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Or)]           = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::or_, this),    Precedence::Or};
@@ -126,10 +148,6 @@ namespace
             rules[static_cast<size_t>(TokenType::Case)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Default)]      = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::EndOfFile)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
-
-            Local& reservedLocal = locals[localCount++];
-            reservedLocal.depth = 0;
-            reservedLocal.name = "";
         }
 
         Parser(const Parser& copyFrom) = delete;
@@ -294,18 +312,61 @@ namespace
         ObjectString* internString(std::string_view string)
         {
             if(!stringsMap.contains(string))
-                return new ObjectString{string};
+            {
+                ObjectString* newString = new ObjectString{string};
+                stringsMap.insert(string, newString);
+                return newString;
+            }
 
             return stringsMap[string];
         }
 
-        int resolveLocal(std::string_view name)
+        int resolveLocal(std::string_view name, Function* resolveFunction)
         {
-            for(int localIndex = localCount - 1; localIndex >= 0; localIndex--)
+            for(int localIndex = resolveFunction->localCount - 1; localIndex >= 0; localIndex--)
             {
-                if(name == locals[localIndex].name)
+                if(name == resolveFunction->locals[localIndex].name)
                     return localIndex;
             }
+
+            return -1;
+        }
+
+        int addUpvalue(Function* addingFunction, uint8_t index, bool isLocal)
+        {
+            for(size_t upvalueIndex = 0; upvalueIndex < addingFunction->upvalueCount; upvalueIndex++)
+            {
+                Upvalue& upvalue = addingFunction->upvalues[upvalueIndex];
+                if(upvalue.index == index && upvalue.isLocal == isLocal)
+                    return upvalueIndex;
+            }
+
+            if(addingFunction->upvalueCount == Function::MAXIMUM_UPVALUES)
+            {
+                errorAt("Too many closure variables in function", previous.line);
+                return 0;
+            }
+
+            addingFunction->upvalues[addingFunction->upvalueCount].isLocal = isLocal;
+            addingFunction->upvalues[addingFunction->upvalueCount].index = index;
+            return addingFunction->upvalueCount++;
+        }
+
+        int resolveUpvalue(Function* resolveFunction, std::string_view name)
+        {
+            if(!resolveFunction->enclosing)
+                return -1;
+
+            int local = resolveLocal(name, resolveFunction->enclosing);
+            if(local != -1)
+            {
+                resolveFunction->enclosing->locals[local].isCaptured = true;
+                return addUpvalue(resolveFunction, static_cast<uint8_t>(local), true);
+            }
+
+            int upvalue = resolveUpvalue(resolveFunction->enclosing, name);
+            if(upvalue != -1)
+                return addUpvalue(resolveFunction, static_cast<uint8_t>(upvalue), false);
 
             return -1;
         }
@@ -430,15 +491,83 @@ namespace
             emitByte(argumentCount);
         }
 
+        void makeFunction(std::string_view name)
+        {
+            ObjectFunction* newFunction = new ObjectFunction{internString(name)};
+
+            Function currentFunction{&newFunction->getChunk(), function};
+            function = &currentFunction;
+
+            functionCount++;
+            if(functionCount == MAXIMUM_FUNCTION_DEPTH)
+            {
+                errorAt("Maximum function depth exceeded", previous.line);
+                return;
+            }
+
+            beginScope();
+
+            expect(TokenType::LeftBracket, "Expect '(' after function name");
+
+            if(current.type != TokenType::RightBracket)
+            {
+                do {
+                    if(newFunction->getArity() == 255)
+                    {
+                        errorAt("Can't have more then 255 parameters.", previous.line);
+                        return;
+                    }
+                    newFunction->setArity()++;
+
+                    uint8_t constant = parseVariable("Expect parameter name.");
+                    defineVariable(constant, previous.string);
+                } while(match(TokenType::Comma));
+            }
+
+            expect(TokenType::RightBracket, "Expect ')' after parameters");
+            expect(TokenType::LeftBrace, "Expect '{' before function body");
+
+            blockStatement();
+
+            emitByte(Opcode::CONSTANT_NULL);
+            emitByte(Opcode::RETURN);
+
+            endScope();
+
+            function = function->enclosing;
+            functionCount--;
+
+            emitByte(Opcode::CLOSURE);
+            emitByte(static_cast<uint8_t>(addConstant(Value{reinterpret_cast<Object*>(newFunction)}))); // TODO add size checking
+
+            newFunction->setUpvalueCount(currentFunction.upvalueCount);
+
+            for(size_t upvalueIndex = 0; upvalueIndex < currentFunction.upvalueCount; upvalueIndex++)
+            {
+                emitByte(currentFunction.upvalues[upvalueIndex].isLocal ? 1 : 0);
+                emitByte(currentFunction.upvalues[upvalueIndex].index);
+            }
+        }
+
+        void lambda()
+        {
+            makeFunction("");
+        }
+
         void variable()
         {
             Opcode getOpcode, setOpcode;
-            int variableIndex = resolveLocal(previous.string);
+            int variableIndex = resolveLocal(previous.string, function);
 
             if(variableIndex != -1)
             {
                 getOpcode = Opcode::GET_LOCAL;
                 setOpcode = Opcode::SET_LOCAL;
+            }
+            else if((variableIndex = resolveUpvalue(function, previous.string)) != -1)
+            {
+                getOpcode = Opcode::GET_UPVALUE;
+                setOpcode = Opcode::SET_UPVALUE;
             }
             else
             {
@@ -601,7 +730,7 @@ namespace
                 }
 
                 emitByte(Opcode::GET_LOCAL);
-                emitByte(localCount);
+                emitByte(function->localCount);
 
                 expression();
                 expect(TokenType::Colon, "Expect ':' after case");
@@ -643,7 +772,7 @@ namespace
 
         Loop startLoop()
         {
-            Loop newLoop{function->chunk->getCode().size(), scopeDepth, currentLoop};
+            Loop newLoop{function->chunk->getCode().size(), function->scopeDepth, currentLoop};
 
             currentLoop = &newLoop;
 
@@ -685,9 +814,16 @@ namespace
 
             expect(TokenType::LeftBracket, "Expect '(' after 'for'");
 
+            std::string_view loopVariableName;
+            int loopVariableIndex = -1;
+
             if(match(TokenType::Semicolon));
             else if(match(TokenType::Let))
+            {
+                loopVariableName = current.string;
                 variableDeclaration();
+                loopVariableIndex = function->localCount - 1;
+            }
             else
                 expressionStatement();
 
@@ -718,7 +854,30 @@ namespace
                 patchJump(bodyJump);
             }
 
+            // Creates a temporary local so the closure can capture the incrementing variable as expected by users
+            int innerVariable = -1;
+            if(loopVariableIndex != -1)
+            {
+                beginScope();
+                emitByte(Opcode::GET_LOCAL);
+                emitByte(static_cast<uint8_t>(loopVariableIndex));
+                addLocal(loopVariableName);
+                innerVariable = function->localCount - 1;
+            }
+
             statement();
+
+            // Put it back to work properly with conditional
+            if(loopVariableIndex != -1)
+            {
+                emitByte(Opcode::GET_LOCAL);
+                emitByte(static_cast<uint8_t>(innerVariable));
+                emitByte(Opcode::SET_LOCAL);
+                emitByte(static_cast<uint8_t>(loopVariableIndex));
+                emitByte(Opcode::POP);
+
+                endScope();
+            }
 
             emitLoop(loop.start);
 
@@ -734,7 +893,7 @@ namespace
 
         void popLocals(int depth)
         {
-            for(int i = localCount - 1; i >= 0 && locals[i].depth > depth; i--)
+            for(int i = function->localCount - 1; i >= 0 && function->locals[i].depth > depth; i--)
                 emitByte(Opcode::POP);
         }
 
@@ -799,17 +958,21 @@ namespace
 
         void beginScope()
         {
-            scopeDepth++;
+            function->scopeDepth++;
         }
 
         void endScope()
         {
-            scopeDepth--;
+            function->scopeDepth--;
 
-            while(localCount > 0 && locals[localCount - 1].depth > scopeDepth)
+            while(function->localCount > 0 && function->locals[function->localCount - 1].depth > function->scopeDepth)
             {
-                emitByte(Opcode::POP); // TODO Special instruction for batch removal
-                localCount--;
+                if(function->locals[function->localCount - 1].isCaptured)
+                    emitByte(Opcode::CLOSE_UPVALUE);
+                else
+                    emitByte(Opcode::POP); // TODO Special instruction for batch removal
+
+                function->localCount--;
             }
         }
 
@@ -852,7 +1015,7 @@ namespace
         {
             expect(TokenType::Identifier, errorMessage);
 
-            if(scopeDepth > 0)
+            if(function->scopeDepth > 0)
                 return 0;
 
             debug_assert(function->chunk->getConstants().size() < 256, "Too many constants for global variable to work");
@@ -862,20 +1025,21 @@ namespace
 
         void addLocal(std::string_view name)
         {
-            if(localCount == MAXIMUM_LOCAL_VARIABLES)
+            if(function->localCount == Function::MAXIMUM_LOCAL_VARIABLES)
             {
                 errorAt("Too many local variables in block", previous.line);
                 return;
             }
 
-            Local& local = locals[localCount++];
+            Local& local = function->locals[function->localCount++];
             local.name = name;
-            local.depth = scopeDepth;
+            local.depth = function->scopeDepth;
+            local.isCaptured = false;
         }
 
         void defineVariable(size_t globalIndex, std::string_view name)
         {
-            if(scopeDepth == 0)
+            if(function->scopeDepth == 0)
             {
                 emitByte(Opcode::DEFINE_GLOBAL);
                 emitByte(static_cast<uint8_t>(globalIndex));
@@ -897,10 +1061,10 @@ namespace
 
             expect(TokenType::Semicolon, "Expected ';' after variable declaration");
 
-            for(int localIndex = localCount - 1; localIndex >= 0; localIndex--)
+            for(int localIndex = function->localCount - 1; localIndex >= 0; localIndex--)
             {
-                Local& local = locals[localIndex];
-                if(local.depth != -1 && local.depth < scopeDepth)
+                Local& local = function->locals[localIndex];
+                if(local.depth != -1 && local.depth < function->scopeDepth)
                     break;
 
                 if(name == local.name)
@@ -945,51 +1109,8 @@ namespace
             uint8_t globalIndex = parseVariable("Expected function name");
             std::string_view name = previous.string;
 
-            ObjectFunction* newFunction = new ObjectFunction{internString(name)};
+            makeFunction(name);
 
-            Function currentFunction{&newFunction->getChunk(), function};
-            function = &currentFunction;
-
-            functionCount++;
-            if(functionCount == MAXIMUM_FUNCTION_DEPTH)
-            {
-                errorAt("Maximum function depth exceeded", previous.line);
-                return;
-            }
-
-            beginScope();
-
-            expect(TokenType::LeftBracket, "Expect '(' after function name");
-
-            if(current.type != TokenType::RightBracket)
-            {
-                do {
-                    if(newFunction->getArity() == 255)
-                    {
-                        errorAt("Can't have more then 255 parameters.", previous.line);
-                        return;
-                    }
-                    newFunction->setArity()++;
-
-                    uint8_t constant = parseVariable("Expect parameter name.");
-                    defineVariable(constant, previous.string);
-                } while(match(TokenType::Comma));
-            }
-
-            expect(TokenType::RightBracket, "Expect ')' after parameters");
-            expect(TokenType::LeftBrace, "Expect '{' before function body");
-
-            blockStatement();
-
-            emitByte(Opcode::CONSTANT_NULL);
-            emitByte(Opcode::RETURN);
-
-            endScope();
-
-            function = function->enclosing;
-            functionCount--;
-
-            writeConstant(Value{reinterpret_cast<Object*>(newFunction)}, previous.line);
             defineVariable(globalIndex, name);
         }
 
@@ -1026,11 +1147,6 @@ namespace
         ParseRule rules[static_cast<size_t>(TokenType::Max)];
 
         unordered_map<std::string_view, ObjectString*> stringsMap;
-
-        static constexpr const size_t MAXIMUM_LOCAL_VARIABLES = 256;
-        Local locals[MAXIMUM_LOCAL_VARIABLES];
-        int localCount = 0;
-        int scopeDepth = 0;
 
         Loop* currentLoop{nullptr};
 

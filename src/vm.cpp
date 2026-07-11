@@ -48,7 +48,7 @@ Value VM::callFunction(std::string_view name, Vector<Value>&& arguments)
         stack.push(argument);
     }
 
-    call(function.asFunction(), arguments.size());
+    call(function.asClosure(), arguments.size());
 
     run();
 
@@ -65,9 +65,14 @@ InterpretResult VM::interpret(Chunk&& newChunk)
     registerObject(reinterpret_cast<Object*>(function));
 
     stack.push(Value{reinterpret_cast<Object*>(function)});
-    call(function, 0);
+    ObjectClosure* closure = new ObjectClosure{function};
+    registerObject(reinterpret_cast<Object*>(closure));
+    stack.pop();
+    stack.push(Value{reinterpret_cast<Object*>(closure)});
 
-    for(Value& value : frames[frameCount - 1].function->getChunk().getConstants())
+    call(closure, 0);
+
+    for(Value& value : frames[frameCount - 1].closure->getFunction()->getChunk().getConstants())
     {
         if(value.isObject())
             addObject(value);
@@ -84,8 +89,8 @@ void VM::runtimeError(std::string errorMessage)
     for(int frameIndex = frameCount - 1; frameIndex >= 0; frameIndex--)
     {
         CallFrame& frame = frames[frameIndex];
-        const ObjectString* name = frame.function->getNameString();
-        uint32_t line = frame.function->getChunk().getLine(frame.instructionPointer - frame.function->getChunk().getCode().begin());
+        const ObjectString* name = frame.closure->getFunction()->getNameString();
+        uint32_t line = frame.closure->getFunction()->getChunk().getLine(frame.instructionPointer - frame.closure->getFunction()->getChunk().getCode().begin());
 
         std::println(std::cerr, "line {} in {}", line, name ? name->cstring() : "script");
     }
@@ -108,11 +113,11 @@ Value VM::internString(ObjectString* newString)
     return Value{reinterpret_cast<Object*>(newString)};
 }
 
-bool VM::call(ObjectFunction* function, uint8_t argumentCount)
+bool VM::call(ObjectClosure* closure, uint8_t argumentCount)
 {
-    if(argumentCount != function->getArity())
+    if(argumentCount != closure->getFunction()->getArity())
     {
-        runtimeError(std::format("{}() expected {} arguments got {}", function->getNameString() ? function->getNameString()->cstring() : "script", function->getArity(), argumentCount));
+        runtimeError(std::format("{}() expected {} arguments got {}", closure->getFunction()->getNameString() ? closure->getFunction()->getNameString()->cstring() : "script", closure->getFunction()->getArity(), argumentCount));
         return false;
     }
 
@@ -123,8 +128,8 @@ bool VM::call(ObjectFunction* function, uint8_t argumentCount)
     }
 
     CallFrame& newFrame = frames[frameCount++];
-    newFrame.function = function;
-    newFrame.instructionPointer = newFrame.function->getChunk().getCode().begin();
+    newFrame.closure = closure;
+    newFrame.instructionPointer = newFrame.closure->getFunction()->getChunk().getCode().begin();
     newFrame.slots = stack.top() - argumentCount - 1;
 
     return true;
@@ -136,8 +141,8 @@ bool VM::callValue(Value callee, uint8_t argumentCount)
     {
         switch(callee.getObjectType())
         {
-            case ObjectType::Function:
-                return call(callee.asFunction(), argumentCount);
+            case ObjectType::Closure:
+                return call(callee.asClosure(), argumentCount);
 
             case ObjectType::NativeFunction:
             {
@@ -185,7 +190,7 @@ InterpretResult VM::run()
             std::print("[ {} ]", valueString(value));
         std::println();
 
-        disassembleInstruction(frame->function->getChunk(), frame->instructionPointer - frame->function->getChunk().getCode().begin());
+        disassembleInstruction(frame->closure->getFunction()->getChunk(), frame->instructionPointer - frame->closure->getFunction()->getChunk().getCode().begin());
 #endif
         switch(static_cast<Opcode>(*frame->instructionPointer++))
         {
@@ -193,7 +198,7 @@ InterpretResult VM::run()
             {
                 uint8_t index = *frame->instructionPointer++;
 
-                Value newValue = frame->function->getChunk().getConstants()[index];
+                Value newValue = frame->closure->getFunction()->getChunk().getConstants()[index];
 
                 stack.push(newValue);
                 break;
@@ -204,7 +209,7 @@ InterpretResult VM::run()
                 uint32_t index = little_to_native(static_cast<uint32_t>(frame->instructionPointer[0] | (frame->instructionPointer[1] << 8) | (frame->instructionPointer[2] << 16)));
                 frame->instructionPointer += 3;
 
-                Value newValue = frame->function->getChunk().getConstants()[index];
+                Value newValue = frame->closure->getFunction()->getChunk().getConstants()[index];
 
                 stack.push(newValue);
                 break;
@@ -275,6 +280,20 @@ InterpretResult VM::run()
                 uint8_t variableSlot = *frame->instructionPointer++;
 
                 frame->slots[variableSlot] = stack.peek(0);
+                break;
+            }
+
+            case Opcode::GET_UPVALUE:
+            {
+                uint8_t slot = *frame->instructionPointer++;
+                stack.push(*frame->closure->upvalues[slot]->location);
+                break;
+            }
+
+            case Opcode::SET_UPVALUE:
+            {
+                uint8_t slot = *frame->instructionPointer++;
+                *frame->closure->upvalues[slot]->location = stack.peek(0);
                 break;
             }
 
@@ -464,6 +483,35 @@ InterpretResult VM::run()
                 break;
             }
 
+            case Opcode::CLOSURE:
+            {
+                ObjectFunction* function = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asFunction();
+                ObjectClosure* closure = new ObjectClosure{function};
+                registerObject(reinterpret_cast<Object*>(closure));
+
+                stack.push(Value{reinterpret_cast<Object*>(closure)});
+
+                for(size_t upvalueIndex = 0; upvalueIndex < closure->getUpvalueCount(); upvalueIndex++)
+                {
+                    bool isLocal = *frame->instructionPointer++;
+                    uint8_t index = *frame->instructionPointer++;
+
+                    if(isLocal)
+                        closure->upvalues[upvalueIndex] = captureUpvalue(frame->slots + index);
+                    else
+                        closure->upvalues[upvalueIndex] = frame->closure->upvalues[index];
+                }
+
+                break;
+            }
+
+            case Opcode::CLOSE_UPVALUE:
+            {
+                closeUpvalues(stack.top() - 1);
+                stack.pop();
+                break;
+            }
+
             case Opcode::PRINT:
                 std::println("{}", valueString(stack.pop()));
                 break;
@@ -471,6 +519,8 @@ InterpretResult VM::run()
             case Opcode::RETURN:
             {
                 Value result = stack.pop();
+
+                closeUpvalues(frame->slots);
 
                 frameCount--;
 

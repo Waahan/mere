@@ -51,6 +51,7 @@ class Value
     bool isString() const { return isObject() && asObject()->type == ObjectType::String; }
     bool isFunction() const { return isObject() && asObject()->type == ObjectType::Function; }
     bool isNativeFunction() const { return isObject() && asObject()->type == ObjectType::NativeFunction; }
+    bool isClosure() const { return isObject() && asObject()->type == ObjectType::Closure; }
 
     bool asBool() const { return as.boolean; }
     NumberType asNumber() const { return as.number; }
@@ -66,6 +67,9 @@ class Value
 
     ObjectNativeFunction* asNativeFunction() { return reinterpret_cast<ObjectNativeFunction*>(as.object); }
     const ObjectNativeFunction* asNativeFunction() const { return reinterpret_cast<ObjectNativeFunction*>(as.object); }
+
+    ObjectClosure* asClosure() { return reinterpret_cast<ObjectClosure*>(as.object); }
+    const ObjectClosure* asClosure() const { return reinterpret_cast<ObjectClosure*>(as.object); }
 
     ValueType getType() const { return type; }
     ObjectType getObjectType() const { return asObject()->type; }

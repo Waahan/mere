@@ -20,6 +20,8 @@ enum class Opcode : uint8_t
     SET_GLOBAL,
     GET_LOCAL,
     SET_LOCAL,
+    GET_UPVALUE,
+    SET_UPVALUE,
     EQUAL,
     NOT_EQUAL,
     GREATER,
@@ -36,6 +38,8 @@ enum class Opcode : uint8_t
     JUMP_IF_FALSE,
     LOOP,
     CALL,
+    CLOSURE,
+    CLOSE_UPVALUE,
     PRINT,
     RETURN
 };

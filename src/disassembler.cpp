@@ -63,6 +63,50 @@ namespace
 
         return offset + 3;
     }
+
+    size_t closureInstruction(std::string_view name, const Chunk& chunk, size_t offset)
+    {
+        offset++;
+
+        if(offset + 1 >= chunk.getCode().size())
+        {
+            std::println("error no index given");
+            return offset;
+        }
+
+        uint8_t constantIndex = chunk.getCode()[offset++];
+
+        if(constantIndex > chunk.getConstants().size())
+        {
+            std::println("constant index outside of constant pool");
+            return offset;
+        }
+
+        std::println("{:<16} {:4} {}", name, constantIndex, valueString(chunk.getConstants()[constantIndex]));
+
+        if(!chunk.getConstants()[constantIndex].isFunction())
+        {
+            std::println("{} operand must be a function", name);
+            return offset;
+        }
+
+        const ObjectFunction* function = chunk.getConstants()[constantIndex].asFunction();
+        for(size_t upvalueIndex = 0; upvalueIndex < function->getUpvalueCount(); upvalueIndex++)
+        {
+            if(offset + 2 >= chunk.getCode().size())
+            {
+                std::println("malformed upvalue in {}", name);
+                return offset;
+            }
+
+            bool isLocal = chunk.getCode()[offset++];
+            uint8_t index = chunk.getCode()[offset++];
+
+            std::println("{:04}      |                     {} {}", offset - 2, isLocal ? "local" : "upvalue", index);
+        }
+
+        return offset;
+    }
 }
 
 size_t disassembleInstruction(const Chunk& chunk, size_t offset)
@@ -111,6 +155,12 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
         case Opcode::SET_LOCAL:
             return byteInstruction("OP_SET_LOCAL", chunk, offset);
 
+        case Opcode::GET_UPVALUE:
+            return byteInstruction("OP_GET_UPVALUE", chunk, offset);
+
+        case Opcode::SET_UPVALUE:
+            return byteInstruction("OP_SET_UPVALUE", chunk, offset);
+
         case Opcode::EQUAL:
             return simpleInstruction("OP_EQUAL", offset);
 
@@ -158,6 +208,12 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::CALL:
             return byteInstruction("OP_CALL", chunk, offset);
+
+        case Opcode::CLOSURE:
+            return closureInstruction("OP_CLOSURE", chunk, offset);
+
+        case Opcode::CLOSE_UPVALUE:
+            return simpleInstruction("OP_CLOSE_UPVALUE", offset);
 
         case Opcode::PRINT:
             return simpleInstruction("OP_PRINT", offset);

@@ -29,15 +29,18 @@ cmake --build .
 ## TODO
 
 * Add GNU readline to REPL on linux builds
+* Add repl expression support printing
 * Errors using line output
 * Check compile status result
 
-* Add lambda support
-
 * Add different number literals
 * Add string escape sequences
+* Add /**/ comments
 
+* Add auto casting for string concanation
 * Add modulus
+* Add bitwise operators
+* Add casting
 
 * Add arrays
 * Add hash maps

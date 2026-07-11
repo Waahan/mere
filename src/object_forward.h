@@ -4,7 +4,9 @@ enum class ObjectType : uint8_t
 {
     String,
     Function,
-    NativeFunction
+    NativeFunction,
+    Closure,
+    Upvalue
 };
 
 struct Object
@@ -17,7 +19,9 @@ inline std::string objectString(const Object* object);
 inline HasherType hashObject(const Object* object);
 
 struct ObjectString;
-struct ObjectFunction; // forward declaration resolves chunk circular references
 
-struct Value;
+struct ObjectFunction; // forward declaration resolves chunk circular references
 struct ObjectNativeFunction;
+
+struct ObjectClosure;
+struct ObjectUpvalue;
