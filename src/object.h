@@ -318,3 +318,47 @@ inline void freeObject(Object* object)
         }
     }
 }
+
+inline size_t objectSize(const Object* object)
+{
+    switch(object->type)
+    {
+        case ObjectType::String:
+        {
+            const ObjectString* string = reinterpret_cast<const ObjectString*>(object);
+            return sizeof(*string) + sizeof(char) * string->getSize();
+        }
+
+        case ObjectType::Function:
+        {
+            const ObjectFunction* function = reinterpret_cast<const ObjectFunction*>(object);
+            size_t functionSize = sizeof(*function);
+
+            if(function->getNameString())
+                functionSize += objectSize(reinterpret_cast<const Object*>(function->getNameString()));
+
+            return functionSize;
+        }
+
+        case ObjectType::NativeFunction:
+        {
+            const ObjectNativeFunction* function = reinterpret_cast<const ObjectNativeFunction*>(object);
+            return sizeof(*function);
+        }
+
+        case ObjectType::Closure:
+        {
+            const ObjectClosure* closure = reinterpret_cast<const ObjectClosure*>(object);
+
+            return sizeof(*closure) + objectSize(reinterpret_cast<const Object*>(closure->function)) + sizeof(ObjectUpvalue) * closure->upvalueCount;
+        }
+
+        case ObjectType::Upvalue:
+        {
+            const ObjectUpvalue* upvalue = reinterpret_cast<const ObjectUpvalue*>(object);
+            return sizeof(*upvalue);
+        }
+    }
+
+    return 0;
+}

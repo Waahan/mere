@@ -99,17 +99,17 @@ class VM
     Value getVariable(std::string_view name)
     {
         ObjectString* nameString = internString(new ObjectString{name}).asString();
-        if(!globalVariables.contains(*nameString))
+        if(!globalVariables.contains(nameString))
             return Value{};
 
-        return globalVariables[*nameString];
+        return globalVariables[nameString];
     }
     void setVariable(std::string_view name, Value&& value)
     {
         if(value.isObject())
             addObject(value);
 
-        globalVariables.insert(*internString(new ObjectString{name}).asString(), value);
+        globalVariables.insert(internString(new ObjectString{name}).asString(), value);
     }
 
     private:
@@ -125,13 +125,16 @@ class VM
                 break;
 
             case ObjectType::Function:
+                registerObject(newValue.asObject());
+
                 newValue.asFunction()->setNameString(internString(newValue.asFunction()->getNameString()).asString());
                 for(Value& value : newValue.asFunction()->getChunk().getConstants())
                 {
                     if(value.isObject())
                         addObject(value);
                 }
-                [[fallthrough]];
+                break;
+
             default:
                 registerObject(newValue.asObject());
                 break;
@@ -158,7 +161,7 @@ class VM
 
     bool nativeFunctionError = false;
 
-    unordered_map<ObjectString, Value> globalVariables;
+    unordered_map<ObjectString*, Value> globalVariables;
 
     unordered_map<ObjectString, ObjectString*> stringsTable;
     Value internString(ObjectString* newString);
@@ -200,9 +203,21 @@ class VM
     }
 
     Object* firstObject = nullptr;
-    void registerObject(Object* newObject)
-    {
-        newObject->next = firstObject;
-        firstObject = newObject;
-    }
+    Vector<Object*> grayStack;
+
+    size_t bytesAllocated = 0;
+    size_t nextCollection = 1024 * 1024;
+    static constexpr const size_t GC_GROWTH_FACTOR = 2;
+
+    void registerObject(Object* newObject);
+    void markObject(Object* object);
+    void markValue(Value value);
+    void markMap(unordered_map<ObjectString*, Value>& map);
+    void markArray(Vector<Value>& array);
+    void markRoots();
+    void blackenObject(Object* object);
+    void traceReferences();
+    void handleStringsTable();
+    void sweep();
+    void collectGarbage();
 };

@@ -3,6 +3,9 @@
 #include <chrono>
 
 //#define DEBUG_TRACE_EXECUTION
+//#define DEBUG_STRESS_GC
+//#define DEBUG_LOG_GC
+
 #include "disassembler.h"
 
 namespace
@@ -26,18 +29,18 @@ VM::VM()
 void VM::defineNativeFunction(std::string_view name, NativeFunction function, uint8_t arity)
 {
     Object* newFunction = reinterpret_cast<Object*>(new ObjectNativeFunction{arity, function});
-    registerObject(newFunction);
+    globalVariables.insert(internString(new ObjectString{name}).asString(), Value{newFunction});
 
-    globalVariables.insert(*internString(new ObjectString{name}).asString(), Value{newFunction});
+    registerObject(newFunction);
 }
 
 Value VM::callFunction(std::string_view name, Vector<Value>&& arguments)
 {
     ObjectString* nameString = internString(new ObjectString{name}).asString();
-    if(!globalVariables.contains(*nameString))
+    if(!globalVariables.contains(nameString))
         return Value{};
 
-    Value function = globalVariables[*nameString];
+    Value function = globalVariables[nameString];
     stack.push(function);
 
     for(Value& argument : arguments)
@@ -98,7 +101,7 @@ void VM::runtimeError(std::string errorMessage)
 
 Value VM::internString(ObjectString* newString)
 {
-    if(stringsTable.contains(*newString) && stringsTable[*newString]->cstring() != newString->cstring())
+    if(stringsTable.contains(*newString) && stringsTable[*newString] != newString)
     {
         Object* oldObject = reinterpret_cast<Object*>(newString);
         newString = stringsTable[*newString];
@@ -232,7 +235,7 @@ InterpretResult VM::run()
                 break;
 
             case Opcode::DEFINE_GLOBAL:
-                globalVariables.insert(*getGlobalVariableName(frame), stack.peek(0));
+                globalVariables.insert(getGlobalVariableName(frame), stack.peek(0));
                 frame->instructionPointer++;
                 stack.pop();
                 break;
@@ -242,13 +245,13 @@ InterpretResult VM::run()
                 ObjectString* variableName = getGlobalVariableName(frame);
                 frame->instructionPointer++;
 
-                if(!globalVariables.contains(*variableName))
+                if(!globalVariables.contains(variableName))
                 {
                     runtimeError(std::format("Error: undefined variable '{}'", variableName->cstring()));
                     return InterpretResult::Error;
                 }
 
-                stack.push(globalVariables[*variableName]);
+                stack.push(globalVariables[variableName]);
                 break;
             }
 
@@ -257,13 +260,13 @@ InterpretResult VM::run()
                 ObjectString* variableName = getGlobalVariableName(frame);
                 frame->instructionPointer++;
 
-                if(!globalVariables.contains(*variableName))
+                if(!globalVariables.contains(variableName))
                 {
                     runtimeError(std::format("Error: undefined variable '{}'", variableName->cstring()));
                     return InterpretResult::Error;
                 }
 
-                globalVariables[*variableName] = stack.peek(0);
+                globalVariables[variableName] = stack.peek(0);
                 break;
             }
 
@@ -372,14 +375,17 @@ InterpretResult VM::run()
                 }
                 else if(stack.peek(0).isString() && stack.peek(1).isString())
                 {
-                    ObjectString* b = stack.pop().asString();
-                    ObjectString* a = stack.pop().asString();
+                    ObjectString* b = stack.peek(0).asString();
+                    ObjectString* a = stack.peek(1).asString();
 
                     size_t newSize = a->getSize() + b->getSize();
                     char* newCharacters = new char[newSize + 1];
                     std::memcpy(newCharacters, a->cstring(), a->getSize());
                     std::memcpy(newCharacters + a->getSize(), b->cstring(), b->getSize());
                     newCharacters[newSize] = '\0';
+
+                    stack.pop(); // For garbage collector
+                    stack.pop();
 
                     stack.push(internString(new ObjectString{newSize, newCharacters}));
                 }
@@ -538,4 +544,188 @@ InterpretResult VM::run()
             }
         }
     }
+}
+
+void VM::registerObject(Object* newObject)
+{
+    bytesAllocated += objectSize(newObject);
+
+#ifdef DEBUG_STRESS_GC
+    collectGarbage();
+#endif
+
+    if(bytesAllocated > nextCollection)
+    {
+        collectGarbage();
+        nextCollection = bytesAllocated * GC_GROWTH_FACTOR;
+    }
+
+    newObject->next = firstObject;
+    firstObject = newObject;
+}
+
+void VM::markObject(Object* object)
+{
+    if(!object)
+        return;
+
+    if(object->isMarked)
+        return;
+
+#ifdef DEBUG_LOG_GC
+    std::println("{} mark {}", (void*)object, objectString(object));
+#endif
+
+    object->isMarked = true;
+
+    grayStack.push_back(object);
+}
+
+void VM::markValue(Value value)
+{
+    if(!value.isObject())
+        return;
+
+    markObject(value.asObject());
+}
+
+void VM::markMap(unordered_map<ObjectString*, Value>& map)
+{
+    for(Entry<ObjectString*, Value>& entry : map)
+    {
+        if(entry.state != EntryState::Occupied)
+            continue;
+
+        markObject(reinterpret_cast<Object*>(entry.key));
+        markObject(reinterpret_cast<Object*>(&stringsTable.find(*entry.key)->key));
+
+        if(entry.value.isObject())
+            markValue(entry.value);
+    }
+}
+
+void VM::markArray(Vector<Value>& array)
+{
+    for(Value value : array)
+        markValue(value);
+}
+
+void VM::markRoots()
+{
+    for(Value* slot = stack.begin(); slot < stack.top(); slot++)
+        markValue(*slot);
+
+    for(size_t frameIndex = 0; frameIndex < frameCount; frameIndex++)
+        markObject(reinterpret_cast<Object*>(frames[frameIndex].closure));
+
+    for(ObjectUpvalue* upvalue = openUpvalues; upvalue; upvalue = upvalue->next)
+        markObject(reinterpret_cast<Object*>(upvalue));
+
+    markMap(globalVariables);
+}
+
+void VM::blackenObject(Object* object)
+{
+#ifdef DEBUG_LOG_GC
+    std::println("{} blacken {}", (void*)object, objectString(object));
+#endif
+
+    switch(object->type)
+    {
+        case ObjectType::Closure:
+        {
+            ObjectClosure* closure = reinterpret_cast<ObjectClosure*>(object);
+            markObject(reinterpret_cast<Object*>(closure->function));
+            for(size_t upvalueIndex = 0; upvalueIndex < closure->upvalueCount; upvalueIndex++)
+                markObject(reinterpret_cast<Object*>(closure->upvalues[upvalueIndex]));
+
+            break;
+        }
+
+        case ObjectType::Function:
+        {
+            ObjectFunction* function = reinterpret_cast<ObjectFunction*>(object);
+            markObject(reinterpret_cast<Object*>(function->getNameString()));
+            markArray(function->getChunk().getConstants());
+            break;
+        }
+
+        case ObjectType::Upvalue:
+            markValue(reinterpret_cast<ObjectUpvalue*>(object)->closed);
+            break;
+
+        case ObjectType::NativeFunction:
+        case ObjectType::String:
+            break;
+    }
+}
+
+void VM::traceReferences()
+{
+    while(grayStack.size() > 0)
+    {
+        Object* object = grayStack.pop();
+        blackenObject(object);
+    }
+}
+
+void VM::handleStringsTable()
+{
+    for(Entry<ObjectString, ObjectString*>& entry : stringsTable)
+    {
+        if(entry.state == EntryState::Occupied && !reinterpret_cast<Object*>(&entry.key)->isMarked)
+            stringsTable.remove(entry.key);
+    }
+}
+
+void VM::sweep()
+{
+    Object* previous{nullptr};
+    Object* object = firstObject;
+
+    while(object)
+    {
+        if(object->isMarked)
+        {
+            object->isMarked = false;
+            previous = object;
+            object = object->next;
+        }
+        else
+        {
+            Object* unreached = object;
+
+            object = object->next;
+            if(previous)
+                previous->next = object;
+            else
+                firstObject = object;
+
+#ifdef DEBUG_LOG_GC
+            std::println("{} freeing {}", (void*)unreached, objectString(unreached));
+#endif
+
+            bytesAllocated -= objectSize(unreached);
+            freeObject(unreached);
+        }
+    }
+}
+
+void VM::collectGarbage()
+{
+#ifdef DEBUG_LOG_GC
+    std::println("-- gc begin");
+    size_t bytesBefore = bytesAllocated;
+#endif
+
+    markRoots();
+    traceReferences();
+    handleStringsTable();
+    sweep();
+
+#ifdef DEBUG_LOG_GC
+    std::println("-- gc end");
+    std::println("   collected {} bytes (from {} to {}) next collection at {}", (bytesBefore - bytesAllocated), bytesBefore, bytesAllocated, nextCollection);
+#endif
+
 }

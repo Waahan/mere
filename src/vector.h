@@ -56,6 +56,12 @@ class Vector
         push_back(std::move(elementCopy));
     }
 
+    T pop()
+    {
+        count--;
+        return data[count];
+    }
+
     T& operator[](size_t index) { return data[index]; }
     const T& operator[](size_t index) const { return data[index]; }
 

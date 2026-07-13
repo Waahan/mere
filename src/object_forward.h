@@ -13,6 +13,7 @@ struct Object
 {
     ObjectType type;
     Object* next = nullptr;
+    bool isMarked = false;
 };
 
 inline std::string objectString(const Object* object);

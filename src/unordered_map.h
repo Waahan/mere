@@ -78,6 +78,9 @@ class unordered_map
 
     ~unordered_map() { delete[] entries; };
 
+    Entry<Key, T>* begin() { return entries; }
+    Entry<Key, T>* end() { return entries + capacity; }
+
     Entry<Key, T>* find(const Key& key)
     {
         debug_assert(capacity > 0, "unordered_map capacity must be greater then zero when using find");

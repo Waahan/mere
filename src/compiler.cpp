@@ -551,6 +551,7 @@ namespace
 
         void lambda()
         {
+            addConstant(Value{reinterpret_cast<Object*>(internString(""))}); // So garbage collector doesn't collect it
             makeFunction("");
         }
 

@@ -39,6 +39,7 @@ cmake --build .
 
 * Add auto casting for string concanation
 * Add modulus
+* Add integer type
 * Add bitwise operators
 * Add casting
 
