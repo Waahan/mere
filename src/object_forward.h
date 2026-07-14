@@ -6,7 +6,10 @@ enum class ObjectType : uint8_t
     Function,
     NativeFunction,
     Closure,
-    Upvalue
+    Upvalue,
+    Class,
+    Instance,
+    BoundMethod
 };
 
 struct Object
@@ -26,3 +29,7 @@ struct ObjectNativeFunction;
 
 struct ObjectClosure;
 struct ObjectUpvalue;
+
+struct ObjectClass;
+struct ObjectInstance;
+struct ObjectBoundMethod;

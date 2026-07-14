@@ -107,6 +107,28 @@ namespace
 
         return offset;
     }
+
+    size_t invokeInstruction(std::string_view name, const Chunk& chunk, size_t offset)
+    {
+        if(offset + 2 >= chunk.getCode().size())
+        {
+            std::println("error {} requires two operands", name);
+            return offset + 1;
+        }
+
+        uint8_t methodNameIndex = chunk.getCode()[offset + 1];
+        uint8_t argumentCount = chunk.getCode()[offset + 2];
+
+        if(methodNameIndex >= chunk.getConstants().size())
+        {
+            std::println("error {} is outside of constant pool range", methodNameIndex);
+            return offset + 3;
+        }
+
+        std::println("{:<16} ({} args) {:4} '{}'", name, argumentCount, methodNameIndex, valueString(chunk.getConstants()[methodNameIndex]));
+
+        return offset + 3;
+    }
 }
 
 size_t disassembleInstruction(const Chunk& chunk, size_t offset)
@@ -139,6 +161,9 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::POP:
             return simpleInstruction("OP_POP", offset);
+
+        case Opcode::DUPLICATE:
+            return simpleInstruction("OP_DUPLICATE", offset);
 
         case Opcode::DEFINE_GLOBAL:
             return constantInstruction("OP_DEFINE_GLOBAL", chunk, offset, false);
@@ -209,11 +234,26 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
         case Opcode::CALL:
             return byteInstruction("OP_CALL", chunk, offset);
 
+        case Opcode::INVOKE:
+            return invokeInstruction("OP_INVOKE", chunk, offset);
+
         case Opcode::CLOSURE:
             return closureInstruction("OP_CLOSURE", chunk, offset);
 
         case Opcode::CLOSE_UPVALUE:
             return simpleInstruction("OP_CLOSE_UPVALUE", offset);
+
+        case Opcode::CLASS:
+            return constantInstruction("OP_CLASS", chunk, offset, false);
+
+        case Opcode::GET_PROPERTY:
+            return constantInstruction("OP_GET_PROPERTY", chunk, offset, false);
+
+        case Opcode::SET_PROPERTY:
+            return constantInstruction("OP_SET_PROPERTY", chunk, offset, false);
+
+        case Opcode::METHOD:
+            return constantInstruction("OP_METHOD", chunk, offset, false);
 
         case Opcode::PRINT:
             return simpleInstruction("OP_PRINT", offset);

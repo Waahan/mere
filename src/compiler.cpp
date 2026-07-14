@@ -66,21 +66,44 @@ namespace
         Loop* enclosing;
     };
 
+    struct Class
+    {
+        Class(Class* setEnclosing) : enclosing{setEnclosing} {}
+
+        Class* enclosing{nullptr};
+    };
+
     struct Upvalue
     {
         uint8_t index;
         bool isLocal;
     };
 
+    enum class FunctionType : uint8_t
+    {
+        Script,
+        Function,
+        Method,
+        Initalizer
+    };
+
     struct Function
     {
-        Function(Chunk* setChunk, Function* setEnclosing = nullptr) : chunk{setChunk}, enclosing{setEnclosing}
+        Function(FunctionType setType, Chunk* setChunk, Function* setEnclosing = nullptr) : type{setType}, chunk{setChunk}, enclosing{setEnclosing}
         {
             Local& reservedLocal = locals[localCount++];
+
             reservedLocal.depth = 0;
-            reservedLocal.name = "";
+
+            if(type == FunctionType::Method || type == FunctionType::Initalizer)
+                reservedLocal.name = "this";
+            else
+                reservedLocal.name = "";
+
             reservedLocal.isCaptured = false;
         }
+
+        FunctionType type;
 
         Chunk* chunk;
         unordered_map<Value, size_t> constantsMap;
@@ -100,14 +123,14 @@ namespace
     class Parser
     {
         public:
-        Parser(Scanner&& setScanner, Chunk& setChunk) : scanner{std::move(setScanner)}, script{&setChunk}, function{&script}
+        Parser(Scanner&& setScanner, Chunk& setChunk) : scanner{std::move(setScanner)}, script{FunctionType::Script, &setChunk}, function{&script}
         {
             rules[static_cast<size_t>(TokenType::LeftBracket)]  = ParseRule{std::bind_front(&Parser::grouping, this), std::bind_front(&Parser::call, this),   Precedence::Call};
             rules[static_cast<size_t>(TokenType::RightBracket)] = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::LeftBrace)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::RightBrace)]   = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Comma)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::Dot)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Dot)]          = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::dot, this),    Precedence::Call};
             rules[static_cast<size_t>(TokenType::Minus)]        = ParseRule{std::bind_front(&Parser::unary, this),    std::bind_front(&Parser::binary, this), Precedence::Term};
             rules[static_cast<size_t>(TokenType::Plus)]         = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::binary, this), Precedence::Term};
             rules[static_cast<size_t>(TokenType::Semicolon)]    = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -138,7 +161,7 @@ namespace
             rules[static_cast<size_t>(TokenType::Print)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Return)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Super)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::This)]         = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::This)]         = ParseRule{std::bind_front(&Parser::this_, this),    std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::True)]         = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Let)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::While)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -371,6 +394,33 @@ namespace
             return -1;
         }
 
+        void dot()
+        {
+            expect(TokenType::Identifier, "expect property name after '.'");
+            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
+
+            if(canAssign && isAssignment())
+            {
+                if(previous.type != TokenType::Equal)
+                    emitByte(Opcode::DUPLICATE);
+
+                compileAssignment(Opcode::GET_PROPERTY, Opcode::SET_PROPERTY, name);
+                emitByte(name);
+            }
+            else if(match(TokenType::LeftBracket))
+            {
+                uint8_t argumentCount = argumentList();
+                emitByte(Opcode::INVOKE);
+                emitByte(name);
+                emitByte(argumentCount);
+            }
+            else
+            {
+                emitByte(Opcode::GET_PROPERTY);
+                emitByte(name);
+            }
+        }
+
         void and_()
         {
             size_t endJump = emitJump(Opcode::JUMP_IF_FALSE);
@@ -491,11 +541,11 @@ namespace
             emitByte(argumentCount);
         }
 
-        void makeFunction(std::string_view name)
+        void makeFunction(std::string_view name, FunctionType type)
         {
             ObjectFunction* newFunction = new ObjectFunction{internString(name)};
 
-            Function currentFunction{&newFunction->getChunk(), function};
+            Function currentFunction{type, &newFunction->getChunk(), function};
             function = &currentFunction;
 
             functionCount++;
@@ -529,7 +579,14 @@ namespace
 
             blockStatement();
 
-            emitByte(Opcode::CONSTANT_NULL);
+            if(function->type != FunctionType::Initalizer)
+                emitByte(Opcode::CONSTANT_NULL);
+            else
+            {
+                emitByte(Opcode::GET_LOCAL);
+                emitByte(0);
+            }
+
             emitByte(Opcode::RETURN);
 
             endScope();
@@ -552,7 +609,7 @@ namespace
         void lambda()
         {
             addConstant(Value{reinterpret_cast<Object*>(internString(""))}); // So garbage collector doesn't collect it
-            makeFunction("");
+            makeFunction("", FunctionType::Function);
         }
 
         void variable()
@@ -583,6 +640,17 @@ namespace
                 emitByte(getOpcode);
 
             emitByte(variableIndex);
+        }
+
+        void this_()
+        {
+            if(!currentClass)
+            {
+                errorAt("Can't use 'this' outside of a class", previous.line);
+                return;
+            }
+
+            variable();
         }
 
         void string()
@@ -930,7 +998,7 @@ namespace
 
         void returnStatement()
         {
-            if(function == &script)
+            if(function->type == FunctionType::Script)
             {
                 errorAt("return must be inside a function", previous.line);
                 return;
@@ -938,11 +1006,23 @@ namespace
 
             if(match(TokenType::Semicolon))
             {
-                emitByte(Opcode::CONSTANT_NULL);
+                if(function->type != FunctionType::Initalizer)
+                    emitByte(Opcode::CONSTANT_NULL);
+                else
+                {
+                    emitByte(Opcode::GET_LOCAL);
+                    emitByte(0);
+                }
+
                 emitByte(Opcode::RETURN);
             }
             else
             {
+                if(function->type == FunctionType::Initalizer)
+                {
+                    errorAt("Can't return values from an initalizer", previous.line);
+                    return;
+                }
                 expression();
                 expect(TokenType::Semicolon, "Expect ';' after return value");
                 emitByte(Opcode::RETURN);
@@ -1110,15 +1190,58 @@ namespace
             uint8_t globalIndex = parseVariable("Expected function name");
             std::string_view name = previous.string;
 
-            makeFunction(name);
+            makeFunction(name, FunctionType::Function);
 
             defineVariable(globalIndex, name);
+        }
+
+        void method()
+        {
+            expect(TokenType::Fun, "Expected 'fun' to declare method");
+            expect(TokenType::Identifier, "Expected method name");
+
+            std::string_view methodName = previous.string;
+
+            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(internString(methodName))});
+
+            makeFunction(methodName, (methodName == "init") ? FunctionType::Initalizer : FunctionType::Method);
+
+            emitByte(Opcode::METHOD);
+            emitByte(nameConstant);
+        }
+
+        void classDeclaration()
+        {
+            expect(TokenType::Identifier, "Expect class name");
+
+            std::string_view className = previous.string;
+            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(internString(className))});
+
+            emitByte(Opcode::CLASS);
+            emitByte(nameConstant);
+            defineVariable(nameConstant, className);
+
+            Class theClass{currentClass};
+            currentClass = &theClass;
+
+            variable();
+            expect(TokenType::LeftBrace, "Expect '{' before class body");
+
+            while(current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
+                method();
+
+            expect(TokenType::RightBrace, "Expect '}' after class body");
+            emitByte(Opcode::POP);
+
+            currentClass = currentClass->enclosing;
         }
 
         void declaration()
         {
             if(match(TokenType::Fun))
                 functionDeclaration();
+            else if(match(TokenType::Class))
+                classDeclaration();
             else if(match(TokenType::Let))
                 variableDeclaration();
             else
@@ -1150,6 +1273,7 @@ namespace
         unordered_map<std::string_view, ObjectString*> stringsMap;
 
         Loop* currentLoop{nullptr};
+        Class* currentClass{nullptr};
 
         bool canAssign = false;
 

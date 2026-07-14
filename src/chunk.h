@@ -15,6 +15,7 @@ enum class Opcode : uint8_t
     CONSTANT_TRUE,
     CONSTANT_FALSE,
     POP,
+    DUPLICATE,
     DEFINE_GLOBAL,
     GET_GLOBAL,
     SET_GLOBAL,
@@ -38,8 +39,13 @@ enum class Opcode : uint8_t
     JUMP_IF_FALSE,
     LOOP,
     CALL,
+    INVOKE,
     CLOSURE,
     CLOSE_UPVALUE,
+    CLASS,
+    GET_PROPERTY,
+    SET_PROPERTY,
+    METHOD,
     PRINT,
     RETURN
 };

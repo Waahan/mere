@@ -144,6 +144,35 @@ bool VM::callValue(Value callee, uint8_t argumentCount)
     {
         switch(callee.getObjectType())
         {
+            case ObjectType::BoundMethod:
+            {
+                ObjectBoundMethod* boundMethod = callee.asBoundMethod();
+
+                stack.top()[-argumentCount - 1] = boundMethod->receiver;
+                return call(boundMethod->method, argumentCount);
+            }
+
+            case ObjectType::Class:
+            {
+                ObjectClass* theClass = callee.asClass();
+                ObjectInstance* newInstance = new ObjectInstance{theClass};
+                registerObject(reinterpret_cast<Object*>(newInstance));
+
+                stack.top()[-argumentCount - 1] = Value{reinterpret_cast<Object*>(newInstance)};
+
+                ObjectString* initString = internString(new ObjectString{"init"}).asString();
+
+                if(theClass->methods.contains(initString))
+                    return callValue(reinterpret_cast<Object*>(theClass->methods[initString].asClosure()), argumentCount);
+                else if(argumentCount != 0)
+                {
+                    runtimeError(std::format("Expected 0 arguments got {}", argumentCount));
+                    return false;
+                }
+
+                return true;
+            }
+
             case ObjectType::Closure:
                 return call(callee.asClosure(), argumentCount);
 
@@ -175,6 +204,39 @@ bool VM::callValue(Value callee, uint8_t argumentCount)
     runtimeError("Can only call functions and classes");
 
     return false;
+}
+
+bool VM::invokeFromClass(ObjectClass* theClass, ObjectString* methodName, uint8_t argumentCount)
+{
+    if(!theClass->methods.contains(methodName))
+    {
+        runtimeError(std::format("Undefined method '{}'", methodName->cstring()));
+        return false;
+    }
+
+    return call(theClass->methods[methodName].asClosure(), argumentCount);
+}
+
+bool VM::invoke(ObjectString* methodName, uint8_t argumentCount)
+{
+    Value receiver = stack.peek(argumentCount);
+
+    if(!receiver.isInstance())
+    {
+        runtimeError("Only instances can have methods");
+        return false;
+    }
+
+    ObjectInstance* instance = receiver.asInstance();
+
+    if(instance->fields.contains(methodName))
+    {
+        Value method = instance->fields[methodName];
+        stack.top()[-argumentCount - 1] = method;
+        return callValue(method, argumentCount);
+    }
+
+    return invokeFromClass(instance->theClass, methodName, argumentCount);
 }
 
 InterpretResult VM::run()
@@ -232,6 +294,10 @@ InterpretResult VM::run()
 
             case Opcode::POP:
                 stack.pop();
+                break;
+
+            case Opcode::DUPLICATE:
+                stack.push(stack.peek(0));
                 break;
 
             case Opcode::DEFINE_GLOBAL:
@@ -489,6 +555,18 @@ InterpretResult VM::run()
                 break;
             }
 
+            case Opcode::INVOKE:
+            {
+                ObjectString* methodName = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+                uint8_t argumentCount = *frame->instructionPointer++;
+
+                if(!invoke(methodName, argumentCount))
+                    return InterpretResult::Error;
+
+                frame = &frames[frameCount - 1];
+                break;
+            }
+
             case Opcode::CLOSURE:
             {
                 ObjectFunction* function = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asFunction();
@@ -514,6 +592,80 @@ InterpretResult VM::run()
             case Opcode::CLOSE_UPVALUE:
             {
                 closeUpvalues(stack.top() - 1);
+                stack.pop();
+                break;
+            }
+
+            case Opcode::CLASS:
+            {
+                Object* theClass = reinterpret_cast<Object*>(new ObjectClass{frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString()});
+                registerObject(theClass);
+
+                stack.push(Value{theClass});
+
+                break;
+            }
+
+            case Opcode::GET_PROPERTY:
+            {
+                if(!stack.peek(0).isInstance())
+                {
+                    runtimeError("Only instances have properties");
+                    return InterpretResult::Error;
+                }
+
+                ObjectInstance* instance = stack.peek(0).asInstance();
+                ObjectString* name = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+
+                if(instance->fields.contains(name))
+                {
+                    stack.pop(); //instance
+                    stack.push(instance->fields[name]);
+                    break;
+                }
+
+                if(instance->theClass->methods.contains(name))
+                {
+                    ObjectBoundMethod* boundMethod = new ObjectBoundMethod{stack.peek(0), instance->theClass->methods[name].asClosure()};
+                    registerObject(reinterpret_cast<Object*>(boundMethod));
+                    stack.pop();
+                    stack.push(Value{reinterpret_cast<Object*>(boundMethod)});
+
+                    break;
+                }
+
+                runtimeError(std::format("Undefined property: {} on {}", name->cstring(), instance->getName()));
+                return InterpretResult::Error;
+            }
+
+            case Opcode::SET_PROPERTY:
+            {
+                if(!stack.peek(1).isInstance())
+                {
+                    runtimeError("Only instances have properties");
+                    return InterpretResult::Error;
+                }
+
+                ObjectInstance* instance = stack.peek(1).asInstance();
+                ObjectString* name = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+
+                instance->fields.insert(name, stack.peek(0));
+
+                Value value = stack.pop();
+                stack.pop();
+                stack.push(value);
+                break;
+            }
+
+            case Opcode::METHOD:
+            {
+                ObjectString* name = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+
+                Value method = stack.peek(0);
+                ObjectClass* theClass = stack.peek(1).asClass();
+
+                theClass->methods.insert(name, method);
+
                 stack.pop();
                 break;
             }
@@ -632,6 +784,30 @@ void VM::blackenObject(Object* object)
 
     switch(object->type)
     {
+        case ObjectType::BoundMethod:
+        {
+            ObjectBoundMethod* boundMethod = reinterpret_cast<ObjectBoundMethod*>(object);
+            markValue(boundMethod->receiver);
+            markObject(reinterpret_cast<Object*>(boundMethod->method));
+            break;
+        }
+
+        case ObjectType::Instance:
+        {
+            ObjectInstance* instance = reinterpret_cast<ObjectInstance*>(object);
+            markObject(reinterpret_cast<Object*>(instance->theClass));
+            markMap(instance->fields);
+            break;
+        }
+
+        case ObjectType::Class:
+        {
+            ObjectClass* theClass = reinterpret_cast<ObjectClass*>(object);
+            markObject(reinterpret_cast<Object*>(theClass->getNameString()));
+            markMap(theClass->methods);
+            break;
+        }
+
         case ObjectType::Closure:
         {
             ObjectClosure* closure = reinterpret_cast<ObjectClosure*>(object);

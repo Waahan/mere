@@ -125,6 +125,42 @@ struct ObjectUpvalue
     ObjectUpvalue* next{nullptr};
 };
 
+struct ObjectClass
+{
+    public:
+    ObjectClass(ObjectString* setName) : object{ObjectType::Class}, name{setName}, methods{} {}
+
+    const char* getName() const { return name->cstring(); }
+    const ObjectString* getNameString() const { return name; }
+    ObjectString* getNameString() { return name; }
+
+    Object object;
+    ObjectString* name;
+    unordered_map<ObjectString*, Value> methods;
+};
+
+struct ObjectInstance
+{
+    public:
+    ObjectInstance(ObjectClass* setClass) : object{ObjectType::Instance}, theClass{setClass}, fields{} {}
+
+    std::string getName() const { return std::format("{} instance", theClass->getName()); }
+
+    Object object;
+    ObjectClass* theClass;
+    unordered_map<ObjectString*, Value> fields;
+};
+
+struct ObjectBoundMethod
+{
+    public:
+    ObjectBoundMethod(Value setReceiver, ObjectClosure* setMethod) : object{ObjectType::BoundMethod}, receiver{setReceiver}, method{setMethod} {}
+
+    Object object;
+    Value receiver;
+    ObjectClosure* method;
+};
+
 inline std::string objectString(const Object* object)
 {
     switch(object->type)
@@ -143,6 +179,15 @@ inline std::string objectString(const Object* object)
 
         case ObjectType::Upvalue:
             return reinterpret_cast<const ObjectUpvalue*>(object)->getName();
+
+        case ObjectType::Class:
+            return reinterpret_cast<const ObjectClass*>(object)->getName();
+
+        case ObjectType::Instance:
+            return reinterpret_cast<const ObjectInstance*>(object)->getName();
+
+        case ObjectType::BoundMethod:
+            return reinterpret_cast<const ObjectBoundMethod*>(object)->method->function->getName();
     }
 
     return "Invalid object";
@@ -222,6 +267,45 @@ struct Hasher<ObjectUpvalue*>
 };
 
 template<>
+struct Hasher<ObjectClass*>
+{
+    HasherType operator()(const ObjectClass* theClass)
+    {
+        Hash hash;
+        for(size_t byteIndex = 0; byteIndex < sizeof(theClass); byteIndex++)
+            hash.update(reinterpret_cast<const uint8_t*>(theClass)[byteIndex]);
+
+        return hash.digest();
+    }
+};
+
+template<>
+struct Hasher<ObjectInstance*>
+{
+    HasherType operator()(const ObjectInstance* instance)
+    {
+        Hash hash;
+        for(size_t byteIndex = 0; byteIndex < sizeof(instance); byteIndex++)
+            hash.update(reinterpret_cast<const uint8_t*>(instance)[byteIndex]);
+
+        return hash.digest();
+    }
+};
+
+template<>
+struct Hasher<ObjectBoundMethod*>
+{
+    HasherType operator()(const ObjectBoundMethod* boundMethod)
+    {
+        Hash hash;
+        for(size_t byteIndex = 0; byteIndex < sizeof(boundMethod); byteIndex++)
+            hash.update(reinterpret_cast<const uint8_t*>(boundMethod)[byteIndex]);
+
+        return hash.digest();
+    }
+};
+
+template<>
 struct Hasher<Object>
 {
     HasherType operator()(const Object* object)
@@ -264,6 +348,28 @@ struct Hasher<Object>
             {
                 const ObjectUpvalue* upvalue = reinterpret_cast<const ObjectUpvalue*>(object);
                 hash.add(Hasher<ObjectUpvalue*>{}(upvalue));
+                break;
+            }
+
+            case ObjectType::Class:
+            {
+                const ObjectClass* theClass = reinterpret_cast<const ObjectClass*>(object);
+                hash.add(Hasher<ObjectClass*>{}(theClass));
+                break;
+            }
+
+            case ObjectType::Instance:
+            {
+                const ObjectInstance* instance = reinterpret_cast<const ObjectInstance*>(object);
+                hash.add(Hasher<ObjectInstance*>{}(instance));
+                break;
+            }
+
+            case ObjectType::BoundMethod:
+            {
+                const ObjectBoundMethod* boundMethod = reinterpret_cast<const ObjectBoundMethod*>(object);
+                hash.add(Hasher<ObjectBoundMethod*>{}(boundMethod));
+                break;
             }
         }
 
@@ -316,6 +422,27 @@ inline void freeObject(Object* object)
             delete upvalue;
             break;
         }
+
+        case ObjectType::Class:
+        {
+            ObjectClass* theClass = reinterpret_cast<ObjectClass*>(object);
+            delete theClass;
+            break;
+        }
+
+        case ObjectType::Instance:
+        {
+            ObjectInstance* instance = reinterpret_cast<ObjectInstance*>(object);
+            delete instance;
+            break;
+        }
+
+        case ObjectType::BoundMethod:
+        {
+            ObjectBoundMethod* boundMethod = reinterpret_cast<ObjectBoundMethod*>(object);
+            delete boundMethod;
+            break;
+        }
     }
 }
 
@@ -357,6 +484,27 @@ inline size_t objectSize(const Object* object)
         {
             const ObjectUpvalue* upvalue = reinterpret_cast<const ObjectUpvalue*>(object);
             return sizeof(*upvalue);
+        }
+
+        case ObjectType::Class:
+        {
+            const ObjectClass* theClass = reinterpret_cast<const ObjectClass*>(object);
+
+            return sizeof(*theClass) + objectSize(reinterpret_cast<const Object*>(theClass->getNameString()));
+        }
+
+        case ObjectType::Instance:
+        {
+            const ObjectInstance* instance = reinterpret_cast<const ObjectInstance*>(object);
+
+            return sizeof(*instance) + objectSize(reinterpret_cast<const Object*>(instance->theClass)) + instance->fields.getCapacity() * sizeof(Value);
+        }
+
+        case ObjectType::BoundMethod:
+        {
+            const ObjectBoundMethod* boundMethod = reinterpret_cast<const ObjectBoundMethod*>(object);
+
+            return sizeof(*boundMethod) + objectSize(reinterpret_cast<const Object*>(boundMethod->method));
         }
     }
 

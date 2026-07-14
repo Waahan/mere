@@ -115,6 +115,7 @@ class unordered_map
     T& operator[](Key&& key) { return (*this)[key]; }
 
     bool empty() const { return capacity <= 0; }
+    size_t getCapacity() const { return capacity; }
 
     bool contains(const Key& key) { return !empty() && find(key)->state == EntryState::Occupied; }
     bool contains(Key&& key) { return !empty() && contains(key); }

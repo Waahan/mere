@@ -152,6 +152,8 @@ class VM
 
     bool call(ObjectClosure* function, uint8_t argumentCount);
     bool callValue(Value callee, uint8_t argumentCount);
+    bool invokeFromClass(ObjectClass* theClass, ObjectString* methodName, uint8_t argumentCount);
+    bool invoke(ObjectString* name, uint8_t argumentCount);
 
     static constexpr const size_t FRAMES_MAX = 64;
     CallFrame frames[FRAMES_MAX];

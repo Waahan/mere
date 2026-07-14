@@ -29,9 +29,10 @@ cmake --build .
 ## TODO
 
 * Add GNU readline to REPL on linux builds
-* Add repl expression support printing
 * Errors using line output
 * Check compile status result
+* Switch statement quick overhall(add ||, each case gets a block scope, and default anywhere once)
+* Static methods/fields
 
 * Add different number literals
 * Add string escape sequences
@@ -42,6 +43,7 @@ cmake --build .
 * Add integer type
 * Add bitwise operators
 * Add casting
+* Add const variables
 
 * Add arrays
 * Add hash maps

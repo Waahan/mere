@@ -52,6 +52,9 @@ class Value
     bool isFunction() const { return isObject() && asObject()->type == ObjectType::Function; }
     bool isNativeFunction() const { return isObject() && asObject()->type == ObjectType::NativeFunction; }
     bool isClosure() const { return isObject() && asObject()->type == ObjectType::Closure; }
+    bool isClass() const { return isObject() && asObject()->type == ObjectType::Class; }
+    bool isInstance() const { return isObject() && asObject()->type == ObjectType::Instance; }
+    bool isBoundMethod() const { return isObject() && asObject()->type == ObjectType::BoundMethod; }
 
     bool asBool() const { return as.boolean; }
     NumberType asNumber() const { return as.number; }
@@ -70,6 +73,15 @@ class Value
 
     ObjectClosure* asClosure() { return reinterpret_cast<ObjectClosure*>(as.object); }
     const ObjectClosure* asClosure() const { return reinterpret_cast<ObjectClosure*>(as.object); }
+
+    ObjectClass* asClass() { return reinterpret_cast<ObjectClass*>(as.object); }
+    const ObjectClass* asClass() const { return reinterpret_cast<ObjectClass*>(as.object); }
+
+    ObjectInstance* asInstance() { return reinterpret_cast<ObjectInstance*>(as.object); }
+    const ObjectInstance* asInstance() const { return reinterpret_cast<ObjectInstance*>(as.object); }
+
+    ObjectBoundMethod* asBoundMethod() { return reinterpret_cast<ObjectBoundMethod*>(as.object); }
+    const ObjectBoundMethod* asBoundMethod() const { return reinterpret_cast<ObjectBoundMethod*>(as.object); }
 
     ValueType getType() const { return type; }
     ObjectType getObjectType() const { return asObject()->type; }
