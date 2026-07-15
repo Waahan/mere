@@ -237,6 +237,9 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
         case Opcode::INVOKE:
             return invokeInstruction("OP_INVOKE", chunk, offset);
 
+        case Opcode::SUPER_INVOKE:
+            return invokeInstruction("OP_SUPER_INVOKE", chunk, offset);
+
         case Opcode::CLOSURE:
             return closureInstruction("OP_CLOSURE", chunk, offset);
 
@@ -246,11 +249,17 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
         case Opcode::CLASS:
             return constantInstruction("OP_CLASS", chunk, offset, false);
 
+        case Opcode::INHERIT:
+            return simpleInstruction("OP_INHERIT", offset);
+
         case Opcode::GET_PROPERTY:
             return constantInstruction("OP_GET_PROPERTY", chunk, offset, false);
 
         case Opcode::SET_PROPERTY:
             return constantInstruction("OP_SET_PROPERTY", chunk, offset, false);
+
+        case Opcode::GET_SUPER:
+            return constantInstruction("OP_GET_SUPER", chunk, offset, false);
 
         case Opcode::METHOD:
             return constantInstruction("OP_METHOD", chunk, offset, false);

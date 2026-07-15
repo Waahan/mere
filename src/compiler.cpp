@@ -71,6 +71,7 @@ namespace
         Class(Class* setEnclosing) : enclosing{setEnclosing} {}
 
         Class* enclosing{nullptr};
+        bool hasSuperclass = false;
     };
 
     struct Upvalue
@@ -160,7 +161,7 @@ namespace
             rules[static_cast<size_t>(TokenType::Or)]           = ParseRule{std::function<void()>{},                  std::bind_front(&Parser::or_, this),    Precedence::Or};
             rules[static_cast<size_t>(TokenType::Print)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Return)]       = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
-            rules[static_cast<size_t>(TokenType::Super)]        = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
+            rules[static_cast<size_t>(TokenType::Super)]        = ParseRule{std::bind_front(&Parser::super_, this),   std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::This)]         = ParseRule{std::bind_front(&Parser::this_, this),    std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::True)]         = ParseRule{std::bind_front(&Parser::literal, this),  std::function<void()>{},                Precedence::None};
             rules[static_cast<size_t>(TokenType::Let)]          = ParseRule{std::function<void()>{},                  std::function<void()>{},                Precedence::None};
@@ -332,18 +333,6 @@ namespace
             return newIndex;
         }
 
-        ObjectString* internString(std::string_view string)
-        {
-            if(!stringsMap.contains(string))
-            {
-                ObjectString* newString = new ObjectString{string};
-                stringsMap.insert(string, newString);
-                return newString;
-            }
-
-            return stringsMap[string];
-        }
-
         int resolveLocal(std::string_view name, Function* resolveFunction)
         {
             for(int localIndex = resolveFunction->localCount - 1; localIndex >= 0; localIndex--)
@@ -397,7 +386,7 @@ namespace
         void dot()
         {
             expect(TokenType::Identifier, "expect property name after '.'");
-            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
+            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
 
             if(canAssign && isAssignment())
             {
@@ -543,7 +532,7 @@ namespace
 
         void makeFunction(std::string_view name, FunctionType type)
         {
-            ObjectFunction* newFunction = new ObjectFunction{internString(name)};
+            ObjectFunction* newFunction = new ObjectFunction{new ObjectString{name}};
 
             Function currentFunction{type, &newFunction->getChunk(), function};
             function = &currentFunction;
@@ -608,38 +597,42 @@ namespace
 
         void lambda()
         {
-            addConstant(Value{reinterpret_cast<Object*>(internString(""))}); // So garbage collector doesn't collect it
             makeFunction("", FunctionType::Function);
         }
 
-        void variable()
+        void handleVariable(std::string_view name, bool allowAssignment)
         {
             Opcode getOpcode, setOpcode;
-            int variableIndex = resolveLocal(previous.string, function);
+            int variableIndex = resolveLocal(name, function);
 
             if(variableIndex != -1)
             {
                 getOpcode = Opcode::GET_LOCAL;
                 setOpcode = Opcode::SET_LOCAL;
             }
-            else if((variableIndex = resolveUpvalue(function, previous.string)) != -1)
+            else if((variableIndex = resolveUpvalue(function, name)) != -1)
             {
                 getOpcode = Opcode::GET_UPVALUE;
                 setOpcode = Opcode::SET_UPVALUE;
             }
             else
             {
-                variableIndex = addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
+                variableIndex = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{name})});
                 getOpcode = Opcode::GET_GLOBAL;
                 setOpcode = Opcode::SET_GLOBAL;
             }
 
-            if(canAssign && isAssignment())
+            if(allowAssignment && isAssignment())
                 compileAssignment(getOpcode, setOpcode, variableIndex);
             else
                 emitByte(getOpcode);
 
             emitByte(variableIndex);
+        }
+
+        void variable()
+        {
+            handleVariable(previous.string, canAssign);
         }
 
         void this_()
@@ -650,12 +643,50 @@ namespace
                 return;
             }
 
-            variable();
+            handleVariable(previous.string, false);
+        }
+
+        void super_()
+        {
+            if(!currentClass)
+            {
+                errorAt("Can't use 'super' outside of a class", previous.line);
+                return;
+            }
+            else if(!currentClass->hasSuperclass)
+            {
+                errorAt("Can't use 'super' in a class without a superclass", previous.line);
+                return;
+            }
+
+            expect(TokenType::Dot, "Expect '.' after 'super'");
+            expect(TokenType::Identifier, "Expect superclass method name.");
+
+            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
+
+            handleVariable("this", false);
+
+            if(match(TokenType::LeftBracket))
+            {
+                uint8_t argumentCount = argumentList();
+
+                handleVariable("super", false);
+                emitByte(Opcode::SUPER_INVOKE);
+                emitByte(name);
+                emitByte(argumentCount);
+            }
+            else
+            {
+                handleVariable("super", false);
+
+                emitByte(Opcode::GET_SUPER);
+                emitByte(name);
+            }
         }
 
         void string()
         {
-            writeConstant(Value{reinterpret_cast<Object*>(internString(previous.string.substr(1, previous.string.size() - 2)))}, previous.line);
+            writeConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string.substr(1, previous.string.size() - 2)})}, previous.line);
         }
 
         void number()
@@ -1101,7 +1132,7 @@ namespace
 
             debug_assert(function->chunk->getConstants().size() < 256, "Too many constants for global variable to work");
 
-            return addConstant(Value{reinterpret_cast<Object*>(internString(previous.string))});
+            return addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
         }
 
         void addLocal(std::string_view name)
@@ -1202,7 +1233,7 @@ namespace
 
             std::string_view methodName = previous.string;
 
-            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(internString(methodName))});
+            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{methodName})});
 
             makeFunction(methodName, (methodName == "init") ? FunctionType::Initalizer : FunctionType::Method);
 
@@ -1215,7 +1246,7 @@ namespace
             expect(TokenType::Identifier, "Expect class name");
 
             std::string_view className = previous.string;
-            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(internString(className))});
+            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(new ObjectString {className})});
 
             emitByte(Opcode::CLASS);
             emitByte(nameConstant);
@@ -1224,7 +1255,27 @@ namespace
             Class theClass{currentClass};
             currentClass = &theClass;
 
-            variable();
+            if(match(TokenType::Colon))
+            {
+                expect(TokenType::Identifier, "Expect super class name");
+                handleVariable(previous.string, false);
+
+                if(className == previous.string)
+                {
+                    errorAt("A class can't inherit from itself", previous.line);
+                    return;
+                }
+
+                beginScope();
+                addLocal("super");
+
+                handleVariable(className, false);
+                emitByte(Opcode::INHERIT);
+
+                theClass.hasSuperclass = true;
+            }
+
+            handleVariable(className, false);
             expect(TokenType::LeftBrace, "Expect '{' before class body");
 
             while(current.type != TokenType::RightBrace && current.type != TokenType::EndOfFile)
@@ -1232,6 +1283,9 @@ namespace
 
             expect(TokenType::RightBrace, "Expect '}' after class body");
             emitByte(Opcode::POP);
+
+            if(theClass.hasSuperclass)
+                endScope();
 
             currentClass = currentClass->enclosing;
         }
@@ -1269,8 +1323,6 @@ namespace
         Token previous;
 
         ParseRule rules[static_cast<size_t>(TokenType::Max)];
-
-        unordered_map<std::string_view, ObjectString*> stringsMap;
 
         Loop* currentLoop{nullptr};
         Class* currentClass{nullptr};

@@ -206,6 +206,22 @@ bool VM::callValue(Value callee, uint8_t argumentCount)
     return false;
 }
 
+bool VM::bindMethod(ObjectClass* theClass, ObjectString* name)
+{
+    if(!theClass->methods.contains(name))
+    {
+        runtimeError(std::format("Undefine property '{}'", name->cstring()));
+        return false;
+    }
+
+    ObjectBoundMethod* boundMethod = new ObjectBoundMethod{stack.peek(0), theClass->methods[name].asClosure()};
+    registerObject(reinterpret_cast<Object*>(boundMethod));
+
+    stack.pop();
+    stack.push(Value{reinterpret_cast<Object*>(boundMethod)});
+    return true;
+}
+
 bool VM::invokeFromClass(ObjectClass* theClass, ObjectString* methodName, uint8_t argumentCount)
 {
     if(!theClass->methods.contains(methodName))
@@ -567,6 +583,19 @@ InterpretResult VM::run()
                 break;
             }
 
+            case Opcode::SUPER_INVOKE:
+            {
+                ObjectString* methodName = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+                uint8_t argumentCount = *frame->instructionPointer++;
+
+                ObjectClass* superclass = stack.pop().asClass();
+                if(!invokeFromClass(superclass, methodName, argumentCount))
+                    return InterpretResult::Error;
+
+                frame = &frames[frameCount - 1];
+                break;
+            }
+
             case Opcode::CLOSURE:
             {
                 ObjectFunction* function = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asFunction();
@@ -606,6 +635,24 @@ InterpretResult VM::run()
                 break;
             }
 
+            case Opcode::INHERIT:
+            {
+                Value superclass = stack.peek(1);
+
+                if(!superclass.isClass())
+                {
+                    runtimeError("Superclass must be a class");
+                    return InterpretResult::Error;
+                }
+
+                ObjectClass* subclass = stack.peek(0).asClass();
+
+                subclass->methods.add(superclass.asClass()->methods);
+
+                stack.pop();
+                break;
+            }
+
             case Opcode::GET_PROPERTY:
             {
                 if(!stack.peek(0).isInstance())
@@ -624,18 +671,10 @@ InterpretResult VM::run()
                     break;
                 }
 
-                if(instance->theClass->methods.contains(name))
-                {
-                    ObjectBoundMethod* boundMethod = new ObjectBoundMethod{stack.peek(0), instance->theClass->methods[name].asClosure()};
-                    registerObject(reinterpret_cast<Object*>(boundMethod));
-                    stack.pop();
-                    stack.push(Value{reinterpret_cast<Object*>(boundMethod)});
+                if(!bindMethod(instance->theClass, name))
+                    return InterpretResult::Error;
 
-                    break;
-                }
-
-                runtimeError(std::format("Undefined property: {} on {}", name->cstring(), instance->getName()));
-                return InterpretResult::Error;
+                break;
             }
 
             case Opcode::SET_PROPERTY:
@@ -654,6 +693,17 @@ InterpretResult VM::run()
                 Value value = stack.pop();
                 stack.pop();
                 stack.push(value);
+                break;
+            }
+
+            case Opcode::GET_SUPER:
+            {
+                ObjectString* name = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+                ObjectClass* superclass = stack.pop().asClass();
+
+                if(!bindMethod(superclass, name))
+                    return InterpretResult::Error;
+
                 break;
             }
 

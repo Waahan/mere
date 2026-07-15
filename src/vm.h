@@ -152,6 +152,7 @@ class VM
 
     bool call(ObjectClosure* function, uint8_t argumentCount);
     bool callValue(Value callee, uint8_t argumentCount);
+    bool bindMethod(ObjectClass* theClass, ObjectString* name);
     bool invokeFromClass(ObjectClass* theClass, ObjectString* methodName, uint8_t argumentCount);
     bool invoke(ObjectString* name, uint8_t argumentCount);
 

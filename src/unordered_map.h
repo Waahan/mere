@@ -79,7 +79,10 @@ class unordered_map
     ~unordered_map() { delete[] entries; };
 
     Entry<Key, T>* begin() { return entries; }
+    const Entry<Key, T>* begin() const { return entries; }
+
     Entry<Key, T>* end() { return entries + capacity; }
+    const Entry<Key, T>* end() const { return entries + capacity; }
 
     Entry<Key, T>* find(const Key& key)
     {
@@ -150,7 +153,19 @@ class unordered_map
         Entry<Key, T>* entry = find(key);
 
         if(entry->state == EntryState::Occupied)
+        {
             entry->state = EntryState::Tombstone;
+            entry->key = Key{};
+        }
+    }
+
+    void add(const unordered_map<Key, T>& from)
+    {
+        for(const Entry<Key, T>& entry : from)
+        {
+            if(entry.state == EntryState::Occupied)
+                insert(entry.key, entry.value);
+        }
     }
 
     private:
