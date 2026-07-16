@@ -108,6 +108,7 @@ namespace
 
         Chunk* chunk;
         unordered_map<Value, size_t> constantsMap;
+        unordered_map<std::string_view, size_t> stringConstantsMap;
 
         static constexpr const size_t MAXIMUM_LOCAL_VARIABLES = 256;
         Local locals[MAXIMUM_LOCAL_VARIABLES];
@@ -333,6 +334,16 @@ namespace
             return newIndex;
         }
 
+        size_t addStringConstant(std::string_view name)
+        {
+            if(function->stringConstantsMap.contains(name))
+                return function->stringConstantsMap[name];
+
+            size_t newIndex = function->chunk->addConstant(Value{reinterpret_cast<Object*>(new ObjectString{name})});
+            function->stringConstantsMap.insert(name, newIndex);
+            return newIndex;
+        }
+
         int resolveLocal(std::string_view name, Function* resolveFunction)
         {
             for(int localIndex = resolveFunction->localCount - 1; localIndex >= 0; localIndex--)
@@ -386,7 +397,7 @@ namespace
         void dot()
         {
             expect(TokenType::Identifier, "expect property name after '.'");
-            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
+            uint8_t name = addStringConstant(previous.string);
 
             if(canAssign && isAssignment())
             {
@@ -617,7 +628,7 @@ namespace
             }
             else
             {
-                variableIndex = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{name})});
+                variableIndex = addStringConstant(name);
                 getOpcode = Opcode::GET_GLOBAL;
                 setOpcode = Opcode::SET_GLOBAL;
             }
@@ -662,7 +673,7 @@ namespace
             expect(TokenType::Dot, "Expect '.' after 'super'");
             expect(TokenType::Identifier, "Expect superclass method name.");
 
-            uint8_t name = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
+            uint8_t name = addStringConstant(previous.string);
 
             handleVariable("this", false);
 
@@ -1132,7 +1143,7 @@ namespace
 
             debug_assert(function->chunk->getConstants().size() < 256, "Too many constants for global variable to work");
 
-            return addConstant(Value{reinterpret_cast<Object*>(new ObjectString{previous.string})});
+            return addStringConstant(previous.string);
         }
 
         void addLocal(std::string_view name)
@@ -1233,7 +1244,7 @@ namespace
 
             std::string_view methodName = previous.string;
 
-            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(new ObjectString{methodName})});
+            uint8_t nameConstant = addStringConstant(methodName);
 
             makeFunction(methodName, (methodName == "init") ? FunctionType::Initalizer : FunctionType::Method);
 
@@ -1246,7 +1257,7 @@ namespace
             expect(TokenType::Identifier, "Expect class name");
 
             std::string_view className = previous.string;
-            uint8_t nameConstant = addConstant(Value{reinterpret_cast<Object*>(new ObjectString {className})});
+            uint8_t nameConstant = addStringConstant(className);
 
             emitByte(Opcode::CLASS);
             emitByte(nameConstant);

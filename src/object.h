@@ -62,6 +62,7 @@ struct ObjectFunction
     void setNameString(ObjectString* setName) { name = setName; }
 
     Chunk& getChunk() { return chunk; }
+    const Chunk& getChunk() const { return chunk; }
 
     uint8_t& setArity() { return arity; }
     uint8_t getArity() const { return arity; }

@@ -53,7 +53,7 @@ namespace
     {
         if(offset + 2 >= chunk.getCode().size())
         {
-            std::println("No operand given for jump instruction");
+            std::println("error no operand given for jump instruction");
             return offset + 1;
         }
 
@@ -86,7 +86,7 @@ namespace
 
         if(!chunk.getConstants()[constantIndex].isFunction())
         {
-            std::println("{} operand must be a function", name);
+            std::println("error {} operand must be a function", name);
             return offset;
         }
 
@@ -95,14 +95,14 @@ namespace
         {
             if(offset + 2 >= chunk.getCode().size())
             {
-                std::println("malformed upvalue in {}", name);
+                std::println("error malformed upvalue in {}", name);
                 return offset;
             }
 
             bool isLocal = chunk.getCode()[offset++];
             uint8_t index = chunk.getCode()[offset++];
 
-            std::println("{:04}      |                     {} {}", offset - 2, isLocal ? "local" : "upvalue", index);
+            std::println("{:04}    |                       {} {}", offset - 2, isLocal ? "local" : "upvalue", index);
         }
 
         return offset;
@@ -125,7 +125,7 @@ namespace
             return offset + 3;
         }
 
-        std::println("{:<16} ({} args) {:4} '{}'", name, argumentCount, methodNameIndex, valueString(chunk.getConstants()[methodNameIndex]));
+        std::println("{:<17}{:4} '{}'", std::format("{}({} args)", name, argumentCount), methodNameIndex, valueString(chunk.getConstants()[methodNameIndex]));
 
         return offset + 3;
     }
@@ -142,7 +142,9 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
     else
         std::print("{:4} ", chunk.getLine(offset));
 
-    switch(Opcode instruction = static_cast<Opcode>(chunk.getCode()[offset]); instruction)
+    Opcode instruction = static_cast<Opcode>(chunk.getCode()[offset]);
+
+    switch(instruction)
     {
         case Opcode::CONSTANT:
             return constantInstruction("OP_CONSTANT", chunk, offset, false);
@@ -269,17 +271,36 @@ size_t disassembleInstruction(const Chunk& chunk, size_t offset)
 
         case Opcode::RETURN:
             return simpleInstruction("OP_RETURN", offset);
-
-        default:
-            std::println("Unknown opcode {}", static_cast<int>(instruction));
-            return offset + 1;
     }
+
+    std::println("Unknown opcode: {}", static_cast<int>(instruction));
+    return offset + 1;
 }
 
-void disassembleChunk(const Chunk& chunk, std::string_view name)
+void disassembleChunk(const Chunk& chunk)
 {
-    std::println("=== {} ===", name);
-
     for(size_t offset = 0; offset < chunk.getCode().size();)
         offset = disassembleInstruction(chunk, offset);
+}
+
+void disassembleAll(const Chunk& chunk, std::string_view name)
+{
+    std::println("=== {} ===", name);
+    std::println("-- Constant Pool");
+    for(size_t constantIndex = 0; constantIndex < chunk.getConstants().size(); constantIndex++)
+    {
+        const Value& value = chunk.getConstants()[constantIndex];
+        const std::string line = std::format("{:03}: '{}'", constantIndex, valueString(value));
+
+        if(value.isFunction())
+        {
+            disassembleAll(value.asFunction()->getChunk(), line);
+            std::println("=== End '{}' === ", line);
+        }
+        else
+            std::println("{}", line);
+    }
+
+    std::println("-- Code");
+    disassembleChunk(chunk);
 }

@@ -15,8 +15,9 @@ namespace
         outputTokens(scanner);
 
         Chunk chunk = compile(std::move(scanner));
-        disassembleChunk(chunk, "Bytecode");
+        disassembleAll(chunk, "Bytecode");
 
+        std::println("=== Output ===");
         static VM vm;
         vm.interpret(std::move(chunk));
     }
