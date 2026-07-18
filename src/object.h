@@ -14,18 +14,32 @@ struct ObjectString
     {
         std::memcpy(characters, data.data(), data.size());
         characters[data.size()] = '\0';
+
+        rehash();
     }
 
-    ObjectString(size_t setSize, char* setCharacters) : object{ObjectType::String}, size{setSize}, characters{setCharacters} {}
+    ObjectString(size_t setSize, char* setCharacters) : object{ObjectType::String}, size{setSize}, characters{setCharacters} { rehash(); }
 
     void free() { delete[] characters; }
 
     const char* cstring() const { return characters; }
     size_t getSize() const { return size; }
+    HasherType getHash() const { return hash; }
 
     private:
+
+    void rehash()
+    {
+        Hash hasher;
+        for(size_t byteIndex = 0; byteIndex < size; byteIndex++)
+            hasher.update(characters[byteIndex]);
+
+        hash = hasher.digest();
+    }
+
     Object object;
     size_t size;
+    HasherType hash;
     char* characters;
 };
 
@@ -143,12 +157,11 @@ struct ObjectClass
 struct ObjectInstance
 {
     public:
-    ObjectInstance(ObjectClass* setClass) : object{ObjectType::Instance}, theClass{setClass}, fields{} {}
+    ObjectInstance(ObjectClass* setClass) : object{ObjectType::Instance, setClass}, fields{} {}
 
-    std::string getName() const { return std::format("{} instance", theClass->getName()); }
+    std::string getName() const { return std::format("{} instance", object.theClass->getName()); }
 
     Object object;
-    ObjectClass* theClass;
     unordered_map<ObjectString*, Value> fields;
 };
 
@@ -199,11 +212,7 @@ struct Hasher<ObjectString*>
 {
     HasherType operator()(const ObjectString* string)
     {
-        Hash hash;
-        for(size_t byteIndex = 0; byteIndex < string->getSize(); byteIndex++)
-            hash.update(string->cstring()[byteIndex]);
-
-        return hash.digest();
+        return string->getHash();
     }
 };
 
@@ -212,7 +221,11 @@ struct Hasher<ObjectString>
 {
     HasherType operator()(const ObjectString& string)
     {
-        return Hasher<ObjectString*>{}(&string);
+        Hash hash;
+        for(size_t byteIndex = 0; byteIndex < string.getSize(); byteIndex++)
+            hash.update(string.cstring()[byteIndex]);
+
+        return hash.digest();
     }
 };
 
@@ -498,7 +511,7 @@ inline size_t objectSize(const Object* object)
         {
             const ObjectInstance* instance = reinterpret_cast<const ObjectInstance*>(object);
 
-            return sizeof(*instance) + objectSize(reinterpret_cast<const Object*>(instance->theClass)) + instance->fields.getCapacity() * sizeof(Value);
+            return sizeof(*instance) + objectSize(reinterpret_cast<const Object*>(instance->object.theClass)) + instance->fields.getCapacity() * sizeof(Value);
         }
 
         case ObjectType::BoundMethod:

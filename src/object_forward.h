@@ -12,9 +12,12 @@ enum class ObjectType : uint8_t
     BoundMethod
 };
 
+struct ObjectClass;
+
 struct Object
 {
     ObjectType type;
+    ObjectClass* theClass = nullptr;
     Object* next = nullptr;
     bool isMarked = false;
 };
@@ -30,6 +33,5 @@ struct ObjectNativeFunction;
 struct ObjectClosure;
 struct ObjectUpvalue;
 
-struct ObjectClass;
 struct ObjectInstance;
 struct ObjectBoundMethod;

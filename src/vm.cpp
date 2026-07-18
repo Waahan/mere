@@ -23,6 +23,7 @@ namespace
 
 VM::VM()
 {
+    initString = internString(new ObjectString{"init"}).asString();
     defineNativeFunction("time", time, 0);
 }
 
@@ -160,8 +161,6 @@ bool VM::callValue(Value callee, uint8_t argumentCount)
 
                 stack.top()[-argumentCount - 1] = Value{reinterpret_cast<Object*>(newInstance)};
 
-                ObjectString* initString = internString(new ObjectString{"init"}).asString();
-
                 if(theClass->methods.contains(initString))
                     return callValue(reinterpret_cast<Object*>(theClass->methods[initString].asClosure()), argumentCount);
                 else if(argumentCount != 0)
@@ -230,29 +229,32 @@ bool VM::invokeFromClass(ObjectClass* theClass, ObjectString* methodName, uint8_
         return false;
     }
 
-    return call(theClass->methods[methodName].asClosure(), argumentCount);
+    return callValue(theClass->methods[methodName], argumentCount);
 }
 
 bool VM::invoke(ObjectString* methodName, uint8_t argumentCount)
 {
     Value receiver = stack.peek(argumentCount);
 
-    if(!receiver.isInstance())
+    if(receiver.isInstance())
     {
-        runtimeError("Only instances can have methods");
+        ObjectInstance* instance = receiver.asInstance();
+
+        if(instance->fields.contains(methodName))
+        {
+            Value method = instance->fields[methodName];
+            stack.top()[-argumentCount - 1] = method;
+
+            return callValue(method, argumentCount);
+        }
+    }
+    else if(!receiver.asObject()->theClass)
+    {
+        runtimeError(std::format("Can't call methods on type '{}'", valueTypeString(receiver.getType())));
         return false;
     }
 
-    ObjectInstance* instance = receiver.asInstance();
-
-    if(instance->fields.contains(methodName))
-    {
-        Value method = instance->fields[methodName];
-        stack.top()[-argumentCount - 1] = method;
-        return callValue(method, argumentCount);
-    }
-
-    return invokeFromClass(instance->theClass, methodName, argumentCount);
+    return invokeFromClass(receiver.asObject()->theClass, methodName, argumentCount);
 }
 
 InterpretResult VM::run()
@@ -317,15 +319,23 @@ InterpretResult VM::run()
                 break;
 
             case Opcode::DEFINE_GLOBAL:
-                globalVariables.insert(getGlobalVariableName(frame), stack.peek(0));
-                frame->instructionPointer++;
+            {
+                ObjectString* variableName = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
+
+                if(globalVariables.contains(variableName))
+                {
+                    runtimeError(std::format("Error: already define variable '{}'", variableName->cstring()));
+                    return InterpretResult::Error;
+                }
+
+                globalVariables.insert(variableName, stack.peek(0));
                 stack.pop();
                 break;
+            }
 
             case Opcode::GET_GLOBAL:
             {
-                ObjectString* variableName = getGlobalVariableName(frame);
-                frame->instructionPointer++;
+                ObjectString* variableName = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
 
                 if(!globalVariables.contains(variableName))
                 {
@@ -339,8 +349,7 @@ InterpretResult VM::run()
 
             case Opcode::SET_GLOBAL:
             {
-                ObjectString* variableName = getGlobalVariableName(frame);
-                frame->instructionPointer++;
+                ObjectString* variableName = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
 
                 if(!globalVariables.contains(variableName))
                 {
@@ -655,23 +664,23 @@ InterpretResult VM::run()
 
             case Opcode::GET_PROPERTY:
             {
-                if(!stack.peek(0).isInstance())
+                if(!stack.peek(0).asObject()->theClass)
                 {
-                    runtimeError("Only instances have properties");
+                    runtimeError("Only objects have properties");
                     return InterpretResult::Error;
                 }
 
-                ObjectInstance* instance = stack.peek(0).asInstance();
+                Value object = stack.peek(0);
                 ObjectString* name = frame->closure->getFunction()->getChunk().getConstants()[*frame->instructionPointer++].asString();
 
-                if(instance->fields.contains(name))
+                if(object.isInstance() && object.asInstance()->fields.contains(name))
                 {
-                    stack.pop(); //instance
-                    stack.push(instance->fields[name]);
+                    stack.pop(); // instance
+                    stack.push(object.asInstance()->fields[name]);
                     break;
                 }
 
-                if(!bindMethod(instance->theClass, name))
+                if(!bindMethod(object.asObject()->theClass, name))
                     return InterpretResult::Error;
 
                 break;
@@ -824,6 +833,7 @@ void VM::markRoots()
         markObject(reinterpret_cast<Object*>(upvalue));
 
     markMap(globalVariables);
+    markObject(reinterpret_cast<Object*>(initString));
 }
 
 void VM::blackenObject(Object* object)
@@ -831,6 +841,8 @@ void VM::blackenObject(Object* object)
 #ifdef DEBUG_LOG_GC
     std::println("{} blacken {}", (void*)object, objectString(object));
 #endif
+
+    markObject(reinterpret_cast<Object*>(object->theClass));
 
     switch(object->type)
     {
@@ -845,7 +857,6 @@ void VM::blackenObject(Object* object)
         case ObjectType::Instance:
         {
             ObjectInstance* instance = reinterpret_cast<ObjectInstance*>(object);
-            markObject(reinterpret_cast<Object*>(instance->theClass));
             markMap(instance->fields);
             break;
         }

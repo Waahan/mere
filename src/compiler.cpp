@@ -1005,7 +1005,12 @@ namespace
         void popLocals(int depth)
         {
             for(int i = function->localCount - 1; i >= 0 && function->locals[i].depth > depth; i--)
-                emitByte(Opcode::POP);
+            {
+                if(function->locals[function->localCount - 1].isCaptured)
+                    emitByte(Opcode::CLOSE_UPVALUE);
+                else
+                    emitByte(Opcode::POP);
+            }
         }
 
         void continueStatement()

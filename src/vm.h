@@ -141,15 +141,6 @@ class VM
         }
     }
 
-    ObjectString* getGlobalVariableName(CallFrame* frame)
-    {
-        uint8_t globalNameIndex = *frame->instructionPointer;
-        Value& variableName = frame->closure->getFunction()->getChunk().getConstants()[globalNameIndex];
-        variableName = internString(variableName.asString());
-
-        return variableName.asString();
-    }
-
     bool call(ObjectClosure* function, uint8_t argumentCount);
     bool callValue(Value callee, uint8_t argumentCount);
     bool bindMethod(ObjectClass* theClass, ObjectString* name);
@@ -204,6 +195,8 @@ class VM
             openUpvalues = upvalue->next;
         }
     }
+
+    ObjectString* initString;
 
     Object* firstObject = nullptr;
     Vector<Object*> grayStack;
